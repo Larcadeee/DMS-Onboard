@@ -54,7 +54,7 @@ export function Avatar({
     <span
       aria-label={name ? `${name} avatar` : "Default avatar"}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center rounded-full bg-slate-900 font-bold text-white",
+        "inline-flex shrink-0 items-center justify-center rounded-full bg-brand font-bold text-white",
         sizes[size],
         className
       )}

@@ -131,6 +131,18 @@ class User extends Authenticatable
             ->exists();
     }
 
+    /**
+     * Override the default can() method to use our permission system.
+     */
+    public function can($ability, $arguments = [])
+    {
+        if (is_string($ability)) {
+            return $this->hasPermission($ability);
+        }
+
+        return parent::can($ability, $arguments);
+    }
+
     public function isActiveStatus(): bool
     {
         return $this->account_status === self::STATUS_ACTIVE;

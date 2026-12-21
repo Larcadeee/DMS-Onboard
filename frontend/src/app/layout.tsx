@@ -1,19 +1,26 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Lato, Outfit, Red_Hat_Mono } from "next/font/google";
 import "./globals.css";
-import { AuthProvider } from "@/lib/auth";
-import { ToastProvider } from "@/components/ui/Toast";
-import { SidebarStateProvider } from "@/components/layout/SidebarState";
+import { Providers } from "@/components/providers";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+export const dynamic = 'force-dynamic';
+
+const lato = Lato({
+  variable: "--font-lato",
   subsets: ["latin"],
+  weight: ["400", "700"],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const outfit = Outfit({
+  variable: "--font-outfit",
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+});
+
+const redHatMono = Red_Hat_Mono({
+  variable: "--font-red-hat",
+  subsets: ["latin"],
+  weight: ["400", "500"],
 });
 
 export const metadata: Metadata = {
@@ -21,15 +28,14 @@ export const metadata: Metadata = {
     default: "CDRRMD Onboarding Management System",
     template: "%s | CDRRMD DMS",
   },
-  description: "New Hire Onboarding Management System for the Butuan City Disaster Risk Reduction and Management Office.",
-  other: {
-    "page-type": "software",
-    "site-kind": "software",
-  },
+  description: "Emergency Telecommunicator onboarding and competency management system for the Butuan City Disaster Risk Reduction and Management Department.",
   icons: {
-    icon: "/favicon.ico",
+    icon: [
+      { url: "/favicon.png", type: "image/png", sizes: "256x256" },
+      { url: "/favicon.ico", type: "image/x-icon", sizes: "any" },
+    ],
     shortcut: "/favicon.ico",
-    apple: "/logo.png",
+    apple: "/favicon.png",
   },
 };
 
@@ -37,24 +43,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      data-type="software"
-      data-site-kind="software"
-      data-radius="soft"
-      data-motion="ui"
-      data-scroll-behavior="smooth"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${lato.variable} ${outfit.variable} ${redHatMono.variable} h-full antialiased`}
     >
-      <head>
-        <link rel="stylesheet" href="/assets/motion/motion.css" />
-      </head>
-      <body className="min-h-full flex flex-col">
-        <AuthProvider>
-          <SidebarStateProvider>
-            <ToastProvider>
-              <Suspense fallback={null}>{children}</Suspense>
-            </ToastProvider>
-          </SidebarStateProvider>
-        </AuthProvider>
+      <body className="flex min-h-full flex-col bg-background font-sans text-foreground">
+        <Providers>{children}</Providers>
       </body>
     </html>
   );

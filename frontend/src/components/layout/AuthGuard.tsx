@@ -6,7 +6,7 @@ import { useAuth } from "@/lib/auth";
 import { isTrainee } from "@/lib/format";
 import { Spinner } from "@/components/ui/Primitives";
 
-const personalPaths = ["/trainee", "/notifications", "/profile", "/change-password"];
+const personalPaths = ["/trainee", "/programmes", "/notifications", "/profile", "/change-password"];
 
 export default function AuthGuard({
   children,

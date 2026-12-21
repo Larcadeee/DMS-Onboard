@@ -38,7 +38,7 @@ class TrainingSessionController extends Controller
             ->when($request->filled('date_from'), fn ($q) => $q->whereDate('starts_at', '>=', $request->date_from))
             ->when($request->filled('date_to'), fn ($q) => $q->whereDate('starts_at', '<=', $request->date_to));
 
-        $paginator = $query->orderBy('starts_at')->paginate(20);
+        $paginator = $query->orderBy('starts_at')->paginate(min(max($request->integer('per_page', 20), 1), 200));
 
         $paginator->getCollection()->transform(function ($session) {
             $session->program = $session->trainingModule?->curriculumPhase?->curriculumVersion?->program?->name;

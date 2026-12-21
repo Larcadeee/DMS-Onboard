@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, query, type Paginated } from "@/lib/api/client";
 import { useApi, useDebounced } from "@/lib/hooks";
-import { Button, Card, Field, Input, Modal, PageHeader, Pagination, SearchInput, Select, Skeleton, StatCard, Textarea } from "./Primitives";
+import { Button, Card, controlClass, Field, FormGrid, Input, Modal, PageHeader, PageShell, Pagination, SearchInput, Select, StatCard, StatGrid, Textarea, Toolbar } from "./Primitives";
 import { DataTable, type Column } from "./DataTable";
 import { useToast } from "./Toast";
 
@@ -174,44 +174,37 @@ export function ResourcePage({
     rowActions ? rowActions(row, { edit: openEdit, remove: setConfirming, refresh: () => list.refetch() }) : null;
 
   const allColumns: Column<ResourceRow>[] = actions
-    ? [...columns, { key: "__actions", label: "Actions", render: (row) => <div className="flex flex-wrap gap-1.5">{actions(row)}</div> }]
+    ? [...columns, { key: "__actions", label: "Actions", render: (row) => <div className="flex flex-wrap items-center gap-1">{actions(row)}</div> }]
     : columns;
 
   return (
-    <div className="space-y-5">
+    <PageShell>
       <PageHeader title={title} description={description} breadcrumb={breadcrumb} actions={
-        <div className="flex flex-wrap gap-2">
+        <>
           {headerActions}
           {canManage && <Button onClick={openCreate}>{createLabel}</Button>}
-        </div>
+        </>
       } />
 
       {summaryCards.length > 0 && (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {summaryCards.map((card) =>
-            summary.loading ? (
-              <div key={card.key} className="rounded-lg border border-line bg-surface px-4 py-4">
-                <Skeleton className="h-2.5 w-24" />
-                <Skeleton className="mt-3 h-7 w-14" />
-                <Skeleton className="mt-2 h-2.5 w-32" />
-              </div>
-            ) : (
-              <StatCard
-                key={card.key}
-                title={card.title}
-                value={(summary.data?.[card.key] as string | number | undefined) ?? "—"}
-                description={card.description}
-              />
-            )
-          )}
-        </div>
+        <StatGrid>
+          {summaryCards.map((card) => (
+            <StatCard
+              key={card.key}
+              title={card.title}
+              loading={summary.loading}
+              value={(summary.data?.[card.key] as string | number | undefined) ?? "—"}
+              description={card.description}
+            />
+          ))}
+        </StatGrid>
       )}
 
       <Card>
-        <div className="mb-4 flex flex-wrap items-end gap-2">
+        <Toolbar>
           <SearchInput value={search} onChange={setSearch} placeholder={searchPlaceholder} />
           {filters.map((filter) => (
-            <label key={filter.key} className="text-xs text-slate-500">
+            <label key={filter.key} className="text-xs text-muted">
               <span className="mb-1 block">{filter.label}</span>
               <Select
                 value={filterValues[filter.key] ?? ""}
@@ -225,7 +218,7 @@ export function ResourcePage({
               </Select>
             </label>
           ))}
-        </div>
+        </Toolbar>
 
         <DataTable
           columns={allColumns}
@@ -259,8 +252,9 @@ export function ResourcePage({
           </>
         }
       >
-        <form id="resource-form" onSubmit={save} className="grid gap-4 sm:grid-cols-2">
-          {formError && <p role="alert" className="sm:col-span-2 rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs leading-5 text-red-700">{formError}</p>}
+        <form id="resource-form" onSubmit={save}>
+          <FormGrid>
+          {formError && <p role="alert" className="sm:col-span-2 rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 text-xs leading-5 text-danger">{formError}</p>}
           {fields.map((field) => {
             const value = values[field.name];
             const common = {
@@ -291,14 +285,14 @@ export function ResourcePage({
                     type="checkbox"
                     checked={Boolean(value)}
                     onChange={(event) => setValues({ ...values, [field.name]: event.target.checked })}
-                    className="h-4 w-4 rounded border-slate-300"
+                    className="h-4 w-4 rounded border-line-strong"
                   />
                 ) : field.type === "file" ? (
                   <input
                     type="file"
                     accept={field.accept}
                     onChange={(event) => setValues({ ...values, [field.name]: event.target.files?.[0] ?? "" })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className={`${controlClass} py-2`}
                   />
                 ) : (
                   <Input
@@ -311,6 +305,7 @@ export function ResourcePage({
               </Field>
             );
           })}
+          </FormGrid>
         </form>
       </Modal>
 
@@ -325,9 +320,9 @@ export function ResourcePage({
           </>
         }
       >
-        <p className="text-sm text-slate-600">{deleteConfirmation}</p>
-        <p className="mt-2 text-sm font-medium text-slate-900">{String(confirming?.title ?? confirming?.name ?? confirming?.code ?? "")}</p>
+        <p className="text-sm text-ink-soft">{deleteConfirmation}</p>
+        <p className="mt-2 text-sm font-medium text-ink">{String(confirming?.title ?? confirming?.name ?? confirming?.code ?? "")}</p>
       </Modal>
-    </div>
+    </PageShell>
   );
 }

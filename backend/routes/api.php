@@ -6,11 +6,12 @@ use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AuditLogController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CompetencyController;
-use App\Http\Controllers\Api\CurriculumController;
 use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\DailyJournalController;
 use App\Http\Controllers\Api\MaterialController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\ProgramController;
+use App\Http\Controllers\Api\ProgrammeController;
 use App\Http\Controllers\Api\ProgressController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\RoleController;
@@ -41,6 +42,11 @@ Route::prefix('v1')->group(function () {
         Route::get('/user', [AuthController::class, 'me']);
         Route::post('/logout', [AuthController::class, 'logout']);
         Route::post('/change-password', [AuthController::class, 'changePassword']);
+
+        Route::get('/my/daily-journals', [DailyJournalController::class, 'index']);
+        Route::put('/my/daily-journals/{day}', [DailyJournalController::class, 'save']);
+        Route::get('/daily-journals', [DailyJournalController::class, 'index'])->middleware('permission:journals.review');
+        Route::post('/daily-journals/{journal}/review', [DailyJournalController::class, 'review'])->middleware('permission:journals.review');
 
         // Own profile
         Route::get('/profile', [\App\Http\Controllers\Api\ProfileController::class, 'show']);
@@ -83,41 +89,56 @@ Route::prefix('v1')->group(function () {
         });
         Route::middleware('permission:trainees.archive')->delete('/trainees/{trainee}', [TraineeController::class, 'archive']);
 
-        // Programs
+        // Programmes (new structure)
         Route::middleware('permission:programs.view')->group(function () {
-            Route::get('/programs', [ProgramController::class, 'index']);
-            Route::get('/programs/summary', [ProgramController::class, 'summary']);
-            Route::get('/programs/{program}', [ProgramController::class, 'show']);
-            Route::get('/programs/{program}/curriculum', [CurriculumController::class, 'show']);
+            Route::get('/programmes', [ProgrammeController::class, 'index']);
+            Route::get('/programmes/{programme}', [ProgrammeController::class, 'show']);
         });
-        Route::middleware('permission:programs.create')->post('/programs', [ProgramController::class, 'store']);
+        Route::middleware('permission:programs.create')->post('/programmes', [ProgrammeController::class, 'store']);
         Route::middleware('permission:programs.update')->group(function () {
-            Route::put('/programs/{program}', [ProgramController::class, 'update']);
-            Route::delete('/programs/{program}', [ProgramController::class, 'archive']);
+            Route::put('/programmes/{programme}', [ProgrammeController::class, 'update']);
+            Route::delete('/programmes/{programme}', [ProgrammeController::class, 'destroy']);
         });
 
-        // Curriculum
-        Route::middleware('permission:curriculum.manage')->group(function () {
-            Route::post('/programs/{program}/versions', [CurriculumController::class, 'storeVersion']);
-            Route::put('/curriculum-versions/{version}', [CurriculumController::class, 'updateVersion']);
-            Route::post('/curriculum-versions/{version}/publish', [CurriculumController::class, 'publishVersion']);
-            Route::post('/curriculum-versions/{version}/phases', [CurriculumController::class, 'storePhase']);
-            Route::put('/curriculum-phases/{phase}', [CurriculumController::class, 'updatePhase']);
-            Route::delete('/curriculum-phases/{phase}', [CurriculumController::class, 'destroyPhase']);
-            Route::post('/curriculum-versions/{version}/phases/reorder', [CurriculumController::class, 'reorderPhases']);
-            Route::post('/curriculum-phases/{phase}/modules', [CurriculumController::class, 'storeModule']);
-            Route::put('/training-modules/{module}', [CurriculumController::class, 'updateModule']);
-            Route::delete('/training-modules/{module}', [CurriculumController::class, 'destroyModule']);
-            Route::post('/training-modules/{module}/competencies', [CurriculumController::class, 'storeCompetency']);
-            Route::put('/module-competencies/{competency}', [CurriculumController::class, 'updateCompetency']);
-            Route::delete('/module-competencies/{competency}', [CurriculumController::class, 'destroyCompetency']);
+        // Programme Phases
+        Route::middleware('permission:programs.update')->group(function () {
+            Route::post('/programmes/{programme}/phases', [ProgrammeController::class, 'storePhase']);
+            Route::put('/programme-phases/{phase}', [ProgrammeController::class, 'updatePhase']);
+            Route::delete('/programme-phases/{phase}', [ProgrammeController::class, 'destroyPhase']);
+            Route::post('/programmes/{programme}/phases/reorder', [ProgrammeController::class, 'reorderPhases']);
         });
+
+        // Programme Activities
+        Route::middleware('permission:programs.update')->group(function () {
+            Route::post('/programme-phases/{phase}/activities', [ProgrammeController::class, 'storeActivity']);
+            Route::put('/programme-activities/{activity}', [ProgrammeController::class, 'updateActivity']);
+            Route::delete('/programme-activities/{activity}', [ProgrammeController::class, 'destroyActivity']);
+        });
+
+        // Programme Activity Materials
+        Route::middleware('permission:materials.view')->get('/programme-activities/{activity}/materials', [ProgrammeController::class, 'activityMaterials']);
+        Route::middleware('permission:materials.manage')->group(function () {
+            Route::post('/programme-activities/{activity}/materials', [ProgrammeController::class, 'storeActivityMaterial']);
+            Route::put('/materials/{material}', [ProgrammeController::class, 'updateActivityMaterial']);
+            Route::delete('/materials/{material}', [ProgrammeController::class, 'destroyActivityMaterial']);
+        });
+
+        // Trainee Admissions & Enrollments
+        Route::middleware('permission:programs.view')->post('/programmes/{programme}/apply', [ProgrammeController::class, 'apply']);
+        Route::middleware('permission:trainees.create')->group(function () {
+            Route::post('/admissions', [ProgrammeController::class, 'admitTrainee']);
+            Route::post('/admissions/{admission}/approve', [ProgrammeController::class, 'approveAdmission']);
+            Route::post('/admissions/{admission}/reject', [ProgrammeController::class, 'rejectAdmission']);
+        });
+        Route::middleware('permission:trainees.view')->get('/admissions/pending', [ProgrammeController::class, 'pendingAdmissions']);
+        Route::middleware('permission:trainees.view')->get('/programmes/{programme}/admissions', [ProgrammeController::class, 'admissions']);
 
         // Materials
         Route::middleware('permission:materials.view')->group(function () {
             Route::get('/materials', [MaterialController::class, 'index']);
             Route::get('/materials/summary', [MaterialController::class, 'summary']);
             Route::get('/materials/{material}/download', [MaterialController::class, 'download']);
+            Route::get('/materials/{material}/view', [MaterialController::class, 'view']);
         });
         Route::middleware('permission:materials.manage')->group(function () {
             Route::post('/materials', [MaterialController::class, 'store']);
@@ -248,18 +269,36 @@ Route::prefix('v1')->group(function () {
             Route::put('/settings', [SettingsController::class, 'update']);
         });
 
-        // Trainee portal (personal records)
+        // Trainee Portal (personal records) - new programme-based routes
         Route::prefix('my')->group(function () {
-            Route::get('/dashboard', [TraineePortalController::class, 'dashboard']);
-            Route::get('/program', [TraineePortalController::class, 'program']);
+            Route::get('/sidebar', [ProgrammeController::class, 'mySidebar']);
+            Route::get('/dashboard', [ProgrammeController::class, 'myDashboard']);
+            Route::get('/program', [ProgrammeController::class, 'myProgram']);
+            Route::get('/activities/{activity}', [ProgrammeController::class, 'myActivity']);
+            Route::put('/activities/{activity}', [ProgrammeController::class, 'updateMyActivity']);
+            Route::get('/schedule', [ProgrammeController::class, 'mySchedule']);
+            Route::post('/start-onboarding', [ProgrammeController::class, 'startOnboarding']);
+            Route::get('/enrollments/{enrollment}/progress', [ProgrammeController::class, 'enrollmentProgress']);
+            Route::put('/enrollments/{enrollment}/activities/{activity}/progress', [ProgrammeController::class, 'updateActivityProgress']);
             Route::get('/materials', [TraineePortalController::class, 'materials']);
-            Route::get('/schedule', [TraineePortalController::class, 'schedule']);
             Route::get('/assessments', [TraineePortalController::class, 'assessments']);
             Route::post('/assessments/{assessment}/attempts', [TraineePortalController::class, 'startAttempt']);
+            Route::get('/assessment-attempts/{attempt}', [TraineePortalController::class, 'attempt']);
             Route::post('/assessment-attempts/{attempt}/submit', [TraineePortalController::class, 'submitAttempt']);
+            Route::get('/evaluation', [TraineePortalController::class, 'evaluation']);
+            Route::put('/evaluation/{competency}', [TraineePortalController::class, 'saveSelfEvaluation']);
             Route::get('/competencies', [TraineePortalController::class, 'competencies']);
             Route::get('/attendance', [TraineePortalController::class, 'attendance']);
             Route::get('/history', [TraineePortalController::class, 'history']);
+            Route::get('/daily-journals', [DailyJournalController::class, 'index']);
+            Route::put('/daily-journals/{day}', [DailyJournalController::class, 'save']);
+        });
+
+        // Supervisor/Admin Monitoring
+        Route::middleware('permission:trainees.view')->group(function () {
+            Route::get('/monitor/progress', [ProgrammeController::class, 'monitorProgress']);
+            Route::get('/monitor/enrollments/{enrollment}', [ProgrammeController::class, 'traineeDetail']);
+            Route::put('/monitor/enrollments/{enrollment}/schedule', [ProgrammeController::class, 'adjustSchedule']);
         });
     });
 });

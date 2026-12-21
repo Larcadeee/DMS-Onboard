@@ -2,7 +2,9 @@
 const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/+$/, "");
 
 function apiUrl(path: string): string {
-  return `${API_URL}/${path.replace(/^\/+/, "")}`;
+  // Use relative URLs so Next.js rewrites proxy the requests
+  // This ensures cookies are sent properly (same-origin request)
+  return `/${path.replace(/^\/+/, "")}`;
 }
 
 export interface Paginated<T> {
@@ -36,6 +38,11 @@ function getXsrfToken(): string | undefined {
   return decodeURIComponent(cookie.substring("XSRF-TOKEN=".length));
 }
 
+export function getXsrfHeader(): Record<string, string> {
+  const token = getXsrfToken();
+  return token ? { "X-XSRF-TOKEN": token } : {};
+}
+
 export async function initializeCsrf(signal?: AbortSignal): Promise<void> {
   const response = await fetch(apiUrl("/sanctum/csrf-cookie"), {
     method: "GET",
@@ -52,6 +59,14 @@ export async function initializeCsrf(signal?: AbortSignal): Promise<void> {
 }
 
 export const AUTH_UNAUTHORIZED_EVENT = "auth:unauthorized";
+
+export interface ApiRequestOptions extends RequestInit {
+  /**
+   * Callers that own session-expiry handling (the AuthProvider probe) can skip
+   * the global unauthorized event while still receiving the real HTTP 401.
+   */
+  suppressUnauthorizedEvent?: boolean;
+}
 
 function requestOptions(options: RequestInit): RequestInit {
   const token = getXsrfToken();
@@ -71,21 +86,27 @@ function requestOptions(options: RequestInit): RequestInit {
 
 export async function apiRequest(
   endpoint: string,
-  options: RequestInit = {}
+  options: ApiRequestOptions = {}
 ) {
-  let response = await fetch(apiUrl(endpoint), requestOptions(options));
+  const { suppressUnauthorizedEvent = false, ...requestInit } = options;
+  let response = await fetch(apiUrl(endpoint), requestOptions(requestInit));
 
   // A 419 means the CSRF token expired. Refresh it once and retry the request
   // so expired sessions/logins fail cleanly instead of blocking the user.
   if (response.status === 419) {
-    await initializeCsrf(options.signal ?? undefined).catch(() => undefined);
-    response = await fetch(apiUrl(endpoint), requestOptions(options));
+    await initializeCsrf(requestInit.signal ?? undefined).catch(() => undefined);
+    response = await fetch(apiUrl(endpoint), requestOptions(requestInit));
   }
 
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    if (response.status === 401 && endpoint !== "/api/v1/login" && typeof window !== "undefined") {
+    if (
+      response.status === 401 &&
+      endpoint !== "/api/v1/login" &&
+      !suppressUnauthorizedEvent &&
+      typeof window !== "undefined"
+    ) {
       window.dispatchEvent(new CustomEvent(AUTH_UNAUTHORIZED_EVENT));
     }
 

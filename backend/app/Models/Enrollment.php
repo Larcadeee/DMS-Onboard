@@ -81,4 +81,14 @@ public function competencyEvaluations()
 {
     return $this->hasMany(CompetencyEvaluation::class);
 }
+
+public function activityAssignments(): HasMany
+{
+    return $this->hasMany(ActivityAssignment::class);
+}
+
+public function dailyJournals(): HasMany
+{
+    return $this->hasMany(DailyJournal::class);
+}
 }

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Notification;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\TraineeProfileService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -63,6 +64,8 @@ class UserController extends Controller
                 'approved_at' => now(),
                 'must_change_password' => true,
             ]);
+
+            app(TraineeProfileService::class)->ensureForUser($user);
 
             $audit->record(
                 $request,
@@ -129,6 +132,8 @@ class UserController extends Controller
                 $user->forceFill(['name' => $user->displayName()])->save();
             }
 
+            app(TraineeProfileService::class)->ensureForUser($user);
+
             if ($deactivating) {
                 $user->forceFill([
                     'account_status' => User::STATUS_INACTIVE,
@@ -168,6 +173,8 @@ class UserController extends Controller
                 'approved_by' => $request->user()->id,
                 'approved_at' => now(),
             ])->save();
+
+            app(TraineeProfileService::class)->ensureForUser($user);
 
             Notification::create([
                 'user_id' => $user->id,
@@ -239,6 +246,8 @@ class UserController extends Controller
                 'approved_by' => $request->user()->id,
                 'approved_at' => now(),
             ])->save();
+
+            app(TraineeProfileService::class)->ensureForUser($user);
 
             Notification::create([
                 'user_id' => $user->id,

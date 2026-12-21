@@ -100,6 +100,8 @@ class ProgramController extends Controller
     {
         $program->load([
             'curriculumVersions.phases.modules.competencies',
+            'curriculumVersions.phases.modules.processOwner:id,name',
+            'curriculumVersions.phases.modules.materials',
             'materials:id,title,status,program_id',
         ]);
 
@@ -144,7 +146,7 @@ class ProgramController extends Controller
             'description' => ['nullable', 'string'],
             'objectives' => ['nullable', 'string'],
             'target_participants' => ['nullable', 'string'],
-            'duration_days' => ['nullable', 'integer', 'min:1'],
+            'duration_days' => ['nullable', 'integer', 'min:1', 'max:13'],
             'start_date' => ['nullable', 'date'],
             'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
             'status' => ['required', 'in:draft,active,archived'],

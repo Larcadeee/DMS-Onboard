@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
-import { Button, Card } from "@/components/ui/Primitives";
+import { Button, Modal } from "@/components/ui/Primitives";
 import { getXsrfHeader } from "@/lib/api/client";
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
@@ -24,18 +24,29 @@ export default function PdfViewer({ title, url, onClose }: { title: string; url:
     return () => controller.abort();
   }, [url]);
 
-  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label={title}>
-    <div className="flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-xl">
-      <Card title={title} actions={<Button size="sm" variant="secondary" onClick={onClose}>Close</Button>}>
-        <div className="flex max-h-[72vh] flex-col items-center gap-3 overflow-auto">
-          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-          {!file && !error && <p className="py-16 text-sm text-muted">Loading PDF…</p>}
-          {file && <Document file={file} onLoadSuccess={({ numPages }) => setPages(numPages)} onLoadError={(reason) => setError(reason.message)} loading={<p className="py-16 text-sm text-muted">Rendering PDF…</p>}>
+  return (
+    <Modal
+      open
+      wide
+      title={title}
+      onClose={onClose}
+      footer={pages > 1 ? (
+        <>
+          <Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>Previous</Button>
+          <span className="self-center text-sm text-muted">Page {page} of {pages}</span>
+          <Button size="sm" variant="secondary" disabled={page >= pages} onClick={() => setPage((value) => value + 1)}>Next</Button>
+        </>
+      ) : undefined}
+    >
+      <div className="flex flex-col items-center gap-3">
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+        {!file && !error && <p className="py-16 text-sm text-muted">Loading PDF…</p>}
+        {file && (
+          <Document file={file} onLoadSuccess={({ numPages }) => setPages(numPages)} onLoadError={(reason) => setError(reason.message)} loading={<p className="py-16 text-sm text-muted">Rendering PDF…</p>}>
             <Page pageNumber={page} width={Math.min(typeof window === "undefined" ? 720 : window.innerWidth - 72, 820)} renderTextLayer={false} renderAnnotationLayer={false} />
-          </Document>}
-        </div>
-        {pages > 1 && <div className="mt-4 flex items-center justify-center gap-3"><Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>Previous</Button><span className="text-sm text-muted">Page {page} of {pages}</span><Button size="sm" variant="secondary" disabled={page >= pages} onClick={() => setPage((value) => value + 1)}>Next</Button></div>}
-      </Card>
-    </div>
-  </div>;
+          </Document>
+        )}
+      </div>
+    </Modal>
+  );
 }

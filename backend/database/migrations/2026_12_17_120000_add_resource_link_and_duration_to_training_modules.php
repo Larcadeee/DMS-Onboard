@@ -8,16 +8,21 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('training_modules', function (Blueprint $table) {
-            $table->string('resource_link', 200)->nullable()->after('verification_method');
-            $table->decimal('duration_hours', 4, 2)->nullable()->after('resource_link');
-        });
+        // Skip - columns already exist or we're using new programme tables
+        if (!Schema::hasColumn('training_modules', 'resource_link')) {
+            Schema::table('training_modules', function (Blueprint $table) {
+                $table->string('resource_link', 200)->nullable()->after('verification_method');
+            });
+        }
+        if (!Schema::hasColumn('training_modules', 'duration_hours')) {
+            Schema::table('training_modules', function (Blueprint $table) {
+                $table->decimal('duration_hours', 5, 2)->nullable()->after('resource_link');
+            });
+        }
     }
 
     public function down(): void
     {
-        Schema::table('training_modules', function (Blueprint $table) {
-            $table->dropColumn(['resource_link', 'duration_hours']);
-        });
+        // No-op for conditional migrations
     }
 };

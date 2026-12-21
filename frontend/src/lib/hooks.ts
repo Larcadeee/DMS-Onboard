@@ -1,7 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiRequest } from "@/lib/api/client";
+import { apiRequest, query as buildQuery } from "@/lib/api/client";
+
+type QueryParams = Record<string, string | number | undefined | null>;
+
+export interface ApiOptions {
+  timeoutMs?: number;
+  query?: QueryParams;
+  filters?: QueryParams;
+}
 
 interface ApiState<T> {
   data: T | null;
@@ -17,9 +25,33 @@ export function clearApiCache(): void {
   responseCache.clear();
 }
 
-export function useApi<T>(endpoint: string | null, timeoutMs?: number): ApiState<T> {
-  const [data, setData] = useState<T | null>(() => (endpoint ? ((responseCache.get(endpoint) as T | undefined) ?? null) : null));
-  const [loading, setLoading] = useState(() => Boolean(endpoint) && !responseCache.has(endpoint as string));
+export function useApi<T>(
+  endpoint: string | null,
+  options?: number | ApiOptions | QueryParams
+): ApiState<T> {
+  const optionsObject = typeof options === "object" && options !== null
+    ? (options as ApiOptions & QueryParams)
+    : undefined;
+  const timeoutMs = typeof options === "number"
+    ? options
+    : typeof optionsObject?.timeoutMs === "number"
+      ? optionsObject.timeoutMs
+      : undefined;
+  const rawParams: QueryParams | undefined = optionsObject
+    ? ("query" in optionsObject || "filters" in optionsObject || "timeoutMs" in optionsObject
+        ? (optionsObject.query ?? optionsObject.filters)
+        : optionsObject)
+    : undefined;
+
+  const queryString = rawParams ? buildQuery(rawParams) : "";
+  const requestUrl = endpoint
+    ? queryString
+      ? `${endpoint}${endpoint.includes("?") ? "&" : "?"}${queryString.slice(1)}`
+      : endpoint
+    : null;
+
+  const [data, setData] = useState<T | null>(() => (requestUrl ? ((responseCache.get(requestUrl) as T | undefined) ?? null) : null));
+  const [loading, setLoading] = useState(() => Boolean(requestUrl) && !responseCache.has(requestUrl as string));
   const [error, setError] = useState("");
   const mounted = useRef(true);
   const requestId = useRef(0);
@@ -41,20 +73,20 @@ export function useApi<T>(endpoint: string | null, timeoutMs?: number): ApiState
   }, []);
 
   const load = useCallback(async () => {
-    if (!endpoint) {
+    if (!requestUrl) {
       setData(null);
       setLoading(false);
       setError("");
       return;
     }
 
-    const cached = responseCache.get(endpoint) as T | undefined;
+    const cached = responseCache.get(requestUrl) as T | undefined;
     const currentRequest = ++requestId.current;
     controller.current?.abort();
     const requestController = new AbortController();
     controller.current = requestController;
     let timedOut = false;
-    const timeout = timeoutMs
+    const timeout = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
       ? window.setTimeout(() => {
           timedOut = true;
           requestController.abort();
@@ -71,8 +103,8 @@ export function useApi<T>(endpoint: string | null, timeoutMs?: number): ApiState
     setError("");
 
     try {
-      const result = await apiRequest(endpoint, { signal: requestController.signal }) as T;
-      responseCache.set(endpoint, result);
+      const result = await apiRequest(requestUrl, { signal: requestController.signal }) as T;
+      responseCache.set(requestUrl, result);
 
       if (mounted.current && currentRequest === requestId.current) {
         setData(result);
@@ -93,13 +125,13 @@ export function useApi<T>(endpoint: string | null, timeoutMs?: number): ApiState
         setLoading(false);
       }
     }
-  }, [endpoint, timeoutMs]);
+  }, [requestUrl, timeoutMs]);
 
   useEffect(() => {
-    if (automaticEndpoint.current === endpoint) return;
-    automaticEndpoint.current = endpoint;
+    if (automaticEndpoint.current === requestUrl) return;
+    automaticEndpoint.current = requestUrl;
     void load();
-  }, [endpoint, load]);
+  }, [requestUrl, load]);
 
   return { data, loading, error, refetch: () => load(), setData };
 }

@@ -21,6 +21,8 @@ class CurriculumController extends Controller
             'curriculumVersions.phases.modules.competencies',
             'curriculumVersions.phases.modules.assessments',
             'curriculumVersions.phases.modules.sessions:id,training_module_id,title,starts_at,status',
+            'curriculumVersions.phases.modules.processOwner:id,name',
+            'curriculumVersions.phases.modules.materials',
         ]);
 
         return response()->json(['program' => $program]);
@@ -32,6 +34,11 @@ class CurriculumController extends Controller
             'version_number' => ['required', 'string', 'max:30', Rule::unique('curriculum_versions', 'version_number')->where('program_id', $program->id)],
             'title' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string'],
+            'remarks' => ['nullable', 'string'],
+            'training_day' => ['nullable', 'integer', 'between:1,13'],
+            'process_owner_id' => ['nullable', 'exists:users,id'],
+            'learning_objectives' => ['nullable', 'array'],
+            'learning_objectives.*' => ['string', 'max:2000'],
             'effective_from' => ['nullable', 'date'],
             'status' => ['nullable', 'in:draft,published,archived'],
         ]);
@@ -204,8 +211,11 @@ class CurriculumController extends Controller
             'code' => ['required', 'string', 'max:100', Rule::unique('training_modules', 'code')->ignore($module?->id)],
             'title' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string'],
+            'remarks' => ['nullable', 'string'],
+            'training_day' => ['nullable', 'integer', 'between:1,13'],
+            'process_owner_id' => ['nullable', 'exists:users,id'],
             'learning_objectives' => ['nullable', 'array'],
-            'learning_objectives.*' => ['string'],
+            'learning_objectives.*' => ['string', 'max:2000'],
             'estimated_minutes' => ['nullable', 'integer', 'min:1'],
             'sort_order' => ['nullable', 'integer', 'min:0'],
             'is_required' => ['nullable', 'boolean'],

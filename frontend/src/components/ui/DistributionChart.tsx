@@ -6,7 +6,8 @@ interface DistributionChartProps {
   color?: "green" | "amber";
 }
 
-const greenColors = ["#15803d", "#22c55e", "#86efac", "#404040", "#a3a3a3", "#d4d4d4"];
+/** Palette aligned with design tokens (brand → accent → success → neutrals). */
+const chartColors = ["#500640", "#c26d1f", "#668d43", "#6b2158", "#a28f99", "#d5c1cb"];
 
 export function DistributionChart({
   data,
@@ -29,9 +30,9 @@ export function DistributionChart({
               <span className="text-ink-soft">{item.label}</span>
               <span className="font-semibold tabular-nums text-ink">{item.value}</span>
             </div>
-            <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+            <div className="h-2 overflow-hidden rounded-full bg-surface-high">
               <div
-                className={color === "amber" ? "h-full rounded-full bg-amber-500" : "h-full rounded-full bg-brand"}
+                className={color === "amber" ? "h-full rounded-full bg-accent" : "h-full rounded-full bg-brand"}
                 style={{ width: `${Math.max(3, (item.value / max) * 100)}%` }}
               />
             </div>
@@ -47,7 +48,7 @@ export function DistributionChart({
     <div className="flex flex-col items-center gap-5 sm:flex-row sm:justify-center">
       <div className="relative h-40 w-40 shrink-0">
         <svg viewBox="0 0 42 42" className="h-full w-full -rotate-90" role="img" aria-label="Donut chart">
-          <circle cx="21" cy="21" r={radius} fill="transparent" stroke="#f3f4f6" strokeWidth="5" />
+          <circle cx="21" cy="21" r={radius} fill="transparent" stroke="#ede3e9" strokeWidth="5" />
           {data.map((item, index) => {
             const percentage = (item.value / total) * 100;
             const preceding = data
@@ -61,7 +62,7 @@ export function DistributionChart({
                 cy="21"
                 r={radius}
                 fill="transparent"
-                stroke={greenColors[index % greenColors.length]}
+                stroke={chartColors[index % chartColors.length]}
                 strokeWidth="5"
                 strokeDasharray={`${percentage} ${100 - percentage}`}
                 strokeDashoffset={dashOffset}
@@ -78,7 +79,7 @@ export function DistributionChart({
         {data.map((item, index) => (
           <div key={item.label} className="flex items-center justify-between gap-3 text-xs">
             <span className="flex min-w-0 items-center gap-2 text-ink-soft">
-              <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: greenColors[index % greenColors.length] }} />
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: chartColors[index % chartColors.length] }} />
               <span className="truncate">{item.label}</span>
             </span>
             <span className="font-semibold tabular-nums text-ink">{item.value}</span>

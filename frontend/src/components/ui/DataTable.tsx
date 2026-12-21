@@ -39,8 +39,8 @@ export function DataTable<T>({
   }
 
   return (
-    <div className="content-enter -mx-5 overflow-x-auto px-5" aria-live="polite">
-      <table className="min-w-full border-separate border-spacing-0 text-sm">
+    <div className="content-enter w-full min-w-0 overflow-x-auto" aria-live="polite">
+      <table className="w-full border-separate border-spacing-0 text-sm">
         <thead>
           <tr className="text-left">
             {columns.map((column) => (
@@ -63,9 +63,9 @@ export function DataTable<T>({
               {columns.map((column) => (
                 <td
                   key={column.key}
-                  className={`whitespace-nowrap border-b border-line/70 py-3 pr-4 align-middle text-[13px] text-ink-soft group-last:border-b-0 ${column.className ?? ""}`}
+                  className={`border-b border-line py-3 pr-4 align-middle text-[13px] text-ink-soft group-last:border-b-0 ${column.className ?? ""}`}
                 >
-                  {column.render ? column.render(row) : String((row as Record<string, unknown>)[column.key] ?? "—")}
+                  <div className="min-w-0">{column.render ? column.render(row) : String((row as Record<string, unknown>)[column.key] ?? "—")}</div>
                 </td>
               ))}
             </tr>

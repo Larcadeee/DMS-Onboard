@@ -22,9 +22,9 @@ interface ToastContextValue {
 const ToastContext = createContext<ToastContextValue | null>(null);
 
 const tones: Record<ToastItem["tone"], { bar: string; dot: string }> = {
-  success: { bar: "border-l-brand", dot: "bg-brand" },
-  error: { bar: "border-l-red-500", dot: "bg-red-500" },
-  info: { bar: "border-l-ink", dot: "bg-ink" },
+  success: { bar: "border-l-success", dot: "bg-success" },
+  error: { bar: "border-l-danger", dot: "bg-danger" },
+  info: { bar: "border-l-brand", dot: "bg-brand" },
 };
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -48,7 +48,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className={`toast-item pointer-events-auto flex items-start gap-2.5 rounded-md border border-line border-l-2 bg-surface px-3.5 py-3 text-[13px] leading-5 text-ink shadow-lg ${tones[toast.tone].bar}`}
+            className={`toast-item pointer-events-auto flex items-start gap-2.5 rounded-md border border-line border-l-2 bg-surface px-3.5 py-3 text-[13px] leading-5 text-ink shadow-popover ${tones[toast.tone].bar}`}
             role={toast.tone === "error" ? "alert" : "status"}
           >
             <span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${tones[toast.tone].dot}`} aria-hidden="true" />

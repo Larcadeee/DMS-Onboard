@@ -1,36 +1,13 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
-import { titleCase } from "@/lib/format";
 import { Avatar } from "@/components/ui/Avatar";
-import { NotificationPopover } from "@/components/layout/NotificationPopover";
-
-function pageTitle(pathname: string): string {
-  const segments = pathname.split("/").filter(Boolean);
-
-  if (segments.length === 0) return "Dashboard";
-  if (segments[0] === "trainees" && segments[1]) return "Trainee Profile";
-  if (segments[0] === "programs" && segments[1]) return "Program Details";
-  if (segments[0] === "curriculum") return "Training Curriculum";
-  if (segments[0] === "trainee") {
-    const map: Record<string, string> = {
-      dashboard: "My Dashboard",
-      program: "My Onboarding Program",
-      materials: "My Learning Materials",
-      schedule: "My Training Schedule",
-      assessments: "My Assessments",
-      competencies: "My Competencies",
-      attendance: "My Attendance",
-      history: "My Training History",
-    };
-    return map[segments[1]] ?? "Trainee Portal";
-  }
-
-  return titleCase(segments[segments.length - 1]);
-}
+import { Icon } from "@/components/ui/Icon";
+import { NotificationPopover } from "./NotificationPopover";
+import { pageTitleForPath } from "./navigation";
+import { Button } from "@/components/ui/Primitives";
 
 export default function Header({
   collapsed,
@@ -42,109 +19,115 @@ export default function Header({
   onCollapse: () => void;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { user, logout } = useAuth();
-  const [menuOpen, setMenuOpen] = useState(
-    typeof window !== "undefined" ? localStorage.getItem("mobile_menu_open") === "true" : false
-  );
-  const [unread, setUnread] = useState(user?.unread_notifications ?? 0);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const [search, setSearch] = useState("");
+  const [unreadCount, setUnreadCount] = useState(user?.unread_notifications ?? 0);
+  const [showUserMenu, setShowUserMenu] = useState(false);
 
+  // Auth user resolves asynchronously — sync the badge when identity loads.
   useEffect(() => {
-    setUnread(user?.unread_notifications ?? 0);
-  }, [user?.unread_notifications]);
+    if (user) setUnreadCount(user.unread_notifications ?? 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
 
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      localStorage.setItem("mobile_menu_open", String(menuOpen));
-    }
-  }, [menuOpen]);
-
-  useEffect(() => {
-    function onClick(event: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setMenuOpen(false);
-        // Also persist when closing
-        if (typeof window !== "undefined") {
-          localStorage.setItem("mobile_menu_open", "false");
-        }
-      }
-    }
-
-    document.addEventListener("mousedown", onClick);
-    return () => document.removeEventListener("mousedown", onClick);
-  }, []);
+  const handleLogout = async () => {
+    setShowUserMenu(false);
+    await logout();
+  };
 
   return (
-    <header className="sticky top-0 z-20 flex min-h-16 items-center justify-between gap-3 border-b border-line bg-surface px-4 sm:px-6 lg:px-8">
-      <div className="flex min-w-0 items-center gap-2">
+    <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-line bg-surface px-4 sm:px-6 lg:px-8">
+      <div className="flex min-w-0 items-center gap-3">
         <button
           type="button"
+          id="mobile-nav-toggle"
+          aria-label="Open navigation menu"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-line text-ink-soft transition-colors hover:bg-canvas hover:text-ink lg:hidden"
           onClick={onMenu}
-          className="rounded-md p-2 text-muted transition-colors hover:bg-canvas hover:text-ink lg:hidden"
-          aria-label="Open navigation"
-          title="Open navigation"
         >
-          <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-            <path d="M4 6h16M4 12h16M4 18h16" />
-          </svg>
+          <Icon name="menu" className="h-5 w-5" />
         </button>
         <button
           type="button"
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-expanded={!collapsed}
           onClick={onCollapse}
-          className="hidden rounded-md p-2 text-muted transition-colors hover:bg-canvas hover:text-ink lg:block"
-          aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
-          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          className="hidden h-9 w-9 items-center justify-center rounded-md border border-line text-ink-soft transition-colors hover:bg-canvas hover:text-ink lg:inline-flex"
         >
-          <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-            <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
-            <path d="M9.5 4.5v15M13.5 9l3 3-3 3" />
-          </svg>
+          <Icon name={collapsed ? "chevronRight" : "chevronLeft"} className="h-5 w-5" />
         </button>
-        <div className="min-w-0">
-          <p className="truncate text-[13px] font-semibold tracking-tight text-ink">{pageTitle(pathname)}</p>
-        </div>
+        <h1 className="truncate font-display text-lg font-semibold text-ink sm:text-xl">
+          {pageTitleForPath(pathname)}
+        </h1>
       </div>
 
-      <div className="flex items-center gap-1.5 sm:gap-2">
-        <NotificationPopover unreadCount={unread} onUnreadCountChange={setUnread} />
+      <div className="flex shrink-0 items-center gap-3 sm:gap-4">
+        <form
+          className="relative hidden w-64 sm:block"
+          role="search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const target = pathname.startsWith("/trainee") ? "/trainee/program" : "/trainees";
+            router.push(`${target}?search=${encodeURIComponent(search.trim())}`);
+          }}
+        >
+          <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint">
+            <Icon name="search" className="h-4 w-4" />
+          </span>
+          <input
+            type="search"
+            placeholder="Search trainees, modules…"
+            aria-label="Search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            className="h-10 w-full rounded-md border border-line bg-canvas pl-9 pr-3 text-sm text-ink outline-none transition-colors placeholder:text-muted hover:border-line-strong focus:border-brand focus:bg-surface focus:ring-2 focus:ring-brand/15"
+          />
+        </form>
 
-        <div className="relative" ref={menuRef}>
+        <NotificationPopover unreadCount={unreadCount} onUnreadCountChange={setUnreadCount} />
+
+        <div className="relative">
           <button
             type="button"
-            onClick={() => setMenuOpen((open) => !open)}
-            className="flex items-center gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-canvas sm:px-2"
-            aria-expanded={menuOpen}
-            aria-haspopup="menu"
+            className="flex items-center gap-2.5 border-l border-line pl-3 sm:pl-4 pr-2 hover:bg-canvas transition-colors"
+            onClick={() => setShowUserMenu(!showUserMenu)}
+            aria-expanded={showUserMenu}
+            aria-haspopup="true"
           >
             <Avatar src={user?.avatar_url} name={user?.name} size="sm" />
-            <span className="hidden text-left sm:block">
-              <span className="block max-w-40 truncate text-[13px] font-medium text-ink">{user?.name ?? "User"}</span>
-              <span className="block max-w-40 truncate text-[11px] text-muted">{user?.role?.name ?? ""}</span>
-            </span>
-            <svg viewBox="0 0 20 20" className="hidden h-4 w-4 text-faint sm:block" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-              <path d="M5 8l5 5 5-5" />
-            </svg>
+            <div className="hidden flex-col md:flex">
+              <span className="text-sm font-medium leading-tight text-ink">{user?.name ?? "User"}</span>
+              <span className="text-xs leading-tight text-muted">{user?.role?.name ?? ""}</span>
+            </div>
+            <Icon name="chevronDown" className={`h-4 w-4 text-muted transition-transform ${showUserMenu ? "rotate-180" : ""}`} />
           </button>
 
-          {menuOpen && (
-            <div className="absolute right-0 mt-2 w-60 rounded-lg border border-line bg-surface py-1 shadow-lg" role="menu">
-              <div className="border-b border-line px-4 py-2.5">
-                <p className="truncate text-[13px] font-medium text-ink">{user?.name}</p>
-                <p className="truncate text-[11px] text-muted">{user?.email}</p>
-              </div>
-              <Link href="/profile" onClick={() => setMenuOpen(false)} className="block px-4 py-2 text-[13px] text-ink-soft transition-colors hover:bg-canvas hover:text-ink" role="menuitem">
-                Profile settings
-              </Link>
-              <Link href="/change-password" onClick={() => setMenuOpen(false)} className="block px-4 py-2 text-[13px] text-ink-soft transition-colors hover:bg-canvas hover:text-ink" role="menuitem">
-                Change password
-              </Link>
-              <div className="my-1 border-t border-line" />
+          {showUserMenu && (
+            <div className="absolute right-0 top-full mt-2 w-48 rounded-md border border-line bg-surface shadow-dialog py-1.5 z-50">
               <button
                 type="button"
-                onClick={logout}
-                className="block w-full px-4 py-2 text-left text-[13px] text-red-600 transition-colors hover:bg-red-50"
-                role="menuitem"
+                className="flex w-full items-center gap-2 px-3 py-2 text-sm text-ink hover:bg-canvas"
+                onClick={() => router.push("/profile")}
               >
+                <Icon name="user" className="h-4 w-4" />
+                Profile
+              </button>
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 px-3 py-2 text-sm text-ink hover:bg-canvas"
+                onClick={() => router.push("/change-password")}
+              >
+                <Icon name="lock" className="h-4 w-4" />
+                Change Password
+              </button>
+              <hr className="my-1.5 border-line" />
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 px-3 py-2 text-sm text-danger hover:bg-danger-soft"
+                onClick={handleLogout}
+              >
+                <Icon name="logOut" className="h-4 w-4" />
                 Sign out
               </button>
             </div>

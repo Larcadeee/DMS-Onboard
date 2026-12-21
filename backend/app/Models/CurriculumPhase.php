@@ -11,6 +11,7 @@ class CurriculumPhase extends Model
     protected $fillable = [
         'curriculum_version_id',
         'phase_number',
+        'programme_phase_number',
         'name',
         'description',
         'duration_days',

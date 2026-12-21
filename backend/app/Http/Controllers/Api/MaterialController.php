@@ -84,6 +84,18 @@ class MaterialController extends Controller
         return Storage::disk('local')->download($material->file_path, $material->original_filename);
     }
 
+    public function view(TrainingMaterial $material)
+    {
+        abort_unless($material->file_path && Storage::disk('local')->exists($material->file_path), 404, 'File not found.');
+        abort_unless($material->mime_type === 'application/pdf', 415, 'Only PDF materials can be viewed inline.');
+
+        return Storage::disk('local')->response($material->file_path, $material->original_filename, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="' . addslashes($material->original_filename ?? 'document.pdf') . '"',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
     public function archive(Request $request, TrainingMaterial $material, AuditLogger $audit)
     {
         $material->update(['status' => 'archived']);

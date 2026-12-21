@@ -15,7 +15,17 @@ class TrainingModule extends Model
         'code',
         'title',
         'description',
+        'remarks',
         'learning_objectives',
+        'activity_steps',
+        'training_day',
+        'activity_type',
+        'location',
+        'verification_method',
+        'due_date',
+        'resource_link',
+        'duration_hours',
+        'process_owner_id',
         'estimated_minutes',
         'sort_order',
         'is_required',
@@ -26,6 +36,8 @@ class TrainingModule extends Model
     {
         return [
             'learning_objectives' => 'array',
+            'activity_steps' => 'array',
+            'due_date' => 'date',
             'is_required' => 'boolean',
             'is_active' => 'boolean',
         ];
@@ -49,5 +61,20 @@ public function sessions()
 public function competencies()
 {
     return $this->hasMany(ModuleCompetency::class);
+}
+
+public function processOwner(): BelongsTo
+{
+    return $this->belongsTo(User::class, 'process_owner_id');
+}
+
+public function materials()
+{
+    return $this->hasMany(TrainingMaterial::class, 'training_module_id');
+}
+
+public function assignments()
+{
+    return $this->hasMany(ActivityAssignment::class, 'training_module_id');
 }
 }

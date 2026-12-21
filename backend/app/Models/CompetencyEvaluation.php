@@ -13,6 +13,8 @@ class CompetencyEvaluation extends Model
         'evaluation_number',
         'evaluator_id',
         'rating',
+        'self_rating',
+        'self_rated_at',
         'status',
         'evidence',
         'feedback',
@@ -27,6 +29,7 @@ class CompetencyEvaluation extends Model
     {
         return [
             'evaluated_at' => 'datetime',
+            'self_rated_at' => 'datetime',
         ];
     }
 

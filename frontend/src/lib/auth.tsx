@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -30,31 +31,52 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+  // Monotonic id so a slow initial/background session probe can never
+  // overwrite the state from a newer login, refresh, or logout.
+  const authRequestId = useRef(0);
+  const initialProbeStarted = useRef(false);
 
   const refresh = useCallback(async (signal?: AbortSignal): Promise<AuthUser | null> => {
+    const requestId = ++authRequestId.current;
+    const isCurrent = () => requestId === authRequestId.current;
+
     try {
       const result = await apiRequest(
         "/api/v1/user",
-        signal ? { signal } : {}
+        {
+          ...(signal ? { signal } : {}),
+          suppressUnauthorizedEvent: true,
+        }
       ) as { user: AuthUser };
-      setUser(result.user);
+
+      if (isCurrent()) {
+        setUser(result.user);
+        setLoading(false);
+      }
+
       return result.user;
     } catch (error) {
       if (signal?.aborted) {
+        if (isCurrent()) setLoading(false);
         throw signal.reason ?? error;
       }
 
-      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-        setUser(null);
+      if (isCurrent()) {
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          setUser(null);
+        }
+        setLoading(false);
       }
 
       return null;
-    } finally {
-      setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    // The session probe runs once on mount in the browser. useEffect does not
+    // execute during server rendering, so no build-time guard is needed here.
+    if (initialProbeStarted.current) return;
+    initialProbeStarted.current = true;
     void refresh();
   }, [refresh]);
 
@@ -103,12 +125,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const logout = useCallback(async () => {
+    // Invalidate any in-flight session probe so it cannot restore the user
+    // after logout completes.
+    authRequestId.current += 1;
+
     try {
       await api.post("/api/v1/logout");
     } catch {
       // The session may already be expired; local state is cleared regardless.
     } finally {
+      authRequestId.current += 1;
       setUser(null);
+      setLoading(false);
       clearApiCache();
       router.replace("/login");
       router.refresh();

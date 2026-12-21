@@ -131,6 +131,7 @@ $permissions = [
 
     // System
     'audit_logs.view' => 'View Audit Logs',
+    'journals.review' => 'Review Daily Journals',
     'settings.manage' => 'Manage System Settings',
 ];
 
@@ -154,6 +155,7 @@ $moduleMap = [
     'approvals' => 'approvals',
     'reports' => 'reports',
     'audit_logs' => 'audit',
+    'journals' => 'training',
     'settings' => 'settings',
 ];
 
@@ -201,6 +203,7 @@ $moduleMap = [
                 'approvals.supervisor',
                 'reports.view',
                 'reports.export',
+                'journals.review',
             ];
 
             $trainerPermissions = [
@@ -223,6 +226,7 @@ $moduleMap = [
                 'competencies.evaluate',
                 'progress.view',
                 'reports.view',
+                'journals.review',
             ];
 
             $traineePermissions = [

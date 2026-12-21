@@ -3,7 +3,7 @@ import CustomerServiceImage from "./CustomerServiceImage";
 
 export default function AuthLayout({ children }: { children: ReactNode }) {
   return (
-    <main className="min-h-screen bg-white">
+    <main className="min-h-screen bg-background">
       <div className="grid min-h-screen lg:grid-cols-2">
         <aside className="hidden items-center justify-center px-10 lg:flex xl:px-14">
           <CustomerServiceImage />

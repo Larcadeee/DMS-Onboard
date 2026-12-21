@@ -13,9 +13,12 @@ use Illuminate\Http\Request;
 
 class LookupController extends Controller
 {
-    public function users()
+    public function users(Request $request)
     {
         return User::where('is_active', true)
+            ->when($request->filled('role'), function ($q) use ($request) {
+                $q->whereHas('role', fn ($r) => $r->where('slug', $request->role));
+            })
             ->select('id', 'name', 'email', 'role_id')
             ->orderBy('name')
             ->get();

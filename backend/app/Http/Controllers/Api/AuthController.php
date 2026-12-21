@@ -8,6 +8,7 @@ use App\Http\Requests\RegisterRequest;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\TraineeProfileService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -51,6 +52,11 @@ class AuthController extends Controller
         $user->forceFill([
             'last_login_at' => now(),
         ])->save();
+
+        // Trainee-role accounts always need a linked Trainee profile for the
+        // onboarding portal (accounts may be created via admin provisioning or
+        // registration approval rather than the Trainee admission screen).
+        app(TraineeProfileService::class)->ensureForUser($user);
 
         return response()->json([
             'message' => 'Login successful.',
@@ -104,6 +110,8 @@ class AuthController extends Controller
      */
     public function me(Request $request)
     {
+        app(TraineeProfileService::class)->ensureForUser($request->user());
+
         return response()->json([
             'user' => $this->presentUser($request->user()),
         ]);

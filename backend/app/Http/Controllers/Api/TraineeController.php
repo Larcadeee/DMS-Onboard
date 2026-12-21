@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\CurriculumVersion;
+use App\Models\ActivityAssignment;
 use App\Models\Enrollment;
 use App\Models\ModuleCompletion;
 use App\Models\Program;
@@ -117,23 +118,10 @@ class TraineeController extends Controller
             'emergency_contact_number' => ['nullable', 'string', 'max:50'],
             'employment_status' => ['nullable', 'string', 'max:50'],
             'trainee_status' => ['nullable', 'string', 'max:50'],
-            'program_id' => ['required', 'exists:programs,id'],
-            'trainer_id' => ['nullable', 'exists:users,id'],
-            'supervisor_id' => ['nullable', 'exists:users,id'],
-            'training_start_date' => ['nullable', 'date'],
             'remarks' => ['nullable', 'string'],
         ]);
 
-        $version = CurriculumVersion::where('program_id', $data['program_id'])
-            ->orderByDesc('id')->first();
-
-        if (! $version) {
-            return response()->json([
-                'message' => 'The selected program has no curriculum version. Configure the curriculum first.',
-            ], 422);
-        }
-
-        $trainee = DB::transaction(function () use ($data, $request, $audit, $version) {
+        $trainee = DB::transaction(function () use ($data, $request, $audit) {
             $user = User::create([
                 'name' => trim("{$data['first_name']} {$data['last_name']}"),
                 'email' => $data['email'],
@@ -153,27 +141,12 @@ class TraineeController extends Controller
                 'trainee_number' => $data['trainee_number'] ?? 'ETC-' . str_pad((string) (Trainee::withTrashed()->count() + 1), 5, '0', STR_PAD_LEFT),
             ]);
 
-            $firstPhase = $version->phases()->orderBy('sort_order')->first();
-
-            Enrollment::create([
-                'enrollment_number' => 'ENR-' . now()->format('Ymd') . '-' . str_pad((string) (Enrollment::count() + 1), 4, '0', STR_PAD_LEFT),
-                'trainee_id' => $trainee->id,
-                'curriculum_version_id' => $version->id,
-                'assigned_by' => $request->user()->id,
-                'assigned_trainer_id' => $data['trainer_id'] ?? null,
-                'assigned_supervisor_id' => $data['supervisor_id'] ?? null,
-                'current_phase_id' => $firstPhase?->id,
-                'status' => 'ongoing',
-                'enrolled_at' => now(),
-                'started_at' => $data['training_start_date'] ?? now(),
-            ]);
-
-            $audit->record($request, 'trainee.created', 'Trainee', $trainee->id, 'Trainee registered and enrolled.');
+            $audit->record($request, 'trainee.created', 'Trainee', $trainee->id, 'Trainee account created. Awaiting admission.');
 
             return $trainee;
         });
 
-        return response()->json(['message' => 'Trainee created successfully.', 'trainee' => $trainee->load('user', 'enrollments')], 201);
+        return response()->json(['message' => 'Trainee account created successfully. Awaiting supervisor admission.', 'trainee' => $trainee->load('user')], 201);
     }
 
     public function show(Trainee $trainee, ProgressCalculator $calculator, Request $request)
@@ -224,9 +197,6 @@ class TraineeController extends Controller
             'employment_status' => ['nullable', 'string', 'max:50'],
             'trainee_status' => ['nullable', 'string', 'max:50'],
             'remarks' => ['nullable', 'string'],
-            'program_id' => ['sometimes', 'exists:programs,id'],
-            'trainer_id' => ['nullable', 'exists:users,id'],
-            'supervisor_id' => ['nullable', 'exists:users,id'],
         ]);
 
         DB::transaction(function () use ($trainee, $data, $request, $audit) {
@@ -238,36 +208,6 @@ class TraineeController extends Controller
 
             if (! empty($data['email'])) {
                 $trainee->user->update(['email' => $data['email']]);
-            }
-
-            $enrollment = $trainee->enrollments()->latest()->first();
-
-            if ($enrollment && (! empty($data['trainer_id']) || ! empty($data['supervisor_id']))) {
-                $enrollment->update([
-                    'assigned_trainer_id' => $data['trainer_id'] ?? $enrollment->assigned_trainer_id,
-                    'assigned_supervisor_id' => $data['supervisor_id'] ?? $enrollment->assigned_supervisor_id,
-                ]);
-            }
-
-            if ($enrollment && ! empty($data['program_id'])) {
-                $version = CurriculumVersion::where('program_id', $data['program_id'])->orderByDesc('id')->first();
-
-                if ($version && $version->id !== $enrollment->curriculum_version_id) {
-                    $enrollment->update(['status' => 'transferred', 'completed_at' => now()]);
-
-                    Enrollment::create([
-                        'enrollment_number' => 'ENR-' . now()->format('Ymd') . '-' . str_pad((string) (Enrollment::count() + 1), 4, '0', STR_PAD_LEFT),
-                        'trainee_id' => $trainee->id,
-                        'curriculum_version_id' => $version->id,
-                        'assigned_by' => $request->user()->id,
-                        'assigned_trainer_id' => $data['trainer_id'] ?? null,
-                        'assigned_supervisor_id' => $data['supervisor_id'] ?? null,
-                        'current_phase_id' => $version->phases()->orderBy('sort_order')->value('id'),
-                        'status' => 'ongoing',
-                        'enrolled_at' => now(),
-                        'started_at' => now(),
-                    ]);
-                }
             }
 
             $audit->record($request, 'trainee.updated', 'Trainee', $trainee->id, 'Trainee record updated.');
