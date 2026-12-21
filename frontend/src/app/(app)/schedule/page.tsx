@@ -403,7 +403,10 @@ export default function SchedulePage() {
           viewing && (
             <>
               <Button variant="secondary" onClick={() => setViewing(null)}>Close</Button>
-              <Link href={`/attendance?session=${viewing.id}`} className={buttonClassName("secondary", "md")}>Attendance</Link>
+              <Link href={`/attendance?session=${viewing.id}`} className={buttonClassName("secondary", "md")}>
+                <Icon name="attendance" className="h-4 w-4" />
+                Attendance
+              </Link>
               {manage && (
                 <IconButton
                   label="Edit session"
@@ -414,8 +417,18 @@ export default function SchedulePage() {
                   <Icon name="edit" className="h-4 w-4" />
                 </IconButton>
               )}
-              {manage && viewing.status === "scheduled" && <Button onClick={() => changeStatus(viewing, "complete")}>Mark completed</Button>}
-              {manage && viewing.status === "scheduled" && <Button variant="danger" onClick={() => changeStatus(viewing, "cancel")}>Cancel session</Button>}
+              {manage && viewing.status === "scheduled" && (
+                <Button onClick={() => changeStatus(viewing, "complete")}>
+                  <Icon name="check" className="h-4 w-4" />
+                  Mark completed
+                </Button>
+              )}
+              {manage && viewing.status === "scheduled" && (
+                <Button variant="danger" onClick={() => changeStatus(viewing, "cancel")}>
+                  <Icon name="close" className="h-4 w-4" />
+                  Cancel session
+                </Button>
+              )}
             </>
           )
         }

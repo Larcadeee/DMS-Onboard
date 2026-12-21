@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/lib/api/client";
 import { useApi } from "@/lib/hooks";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/components/ui/Toast";
 import { titleCase } from "@/lib/format";
-import { Badge, Button, Card, DetailRow, ErrorState, Field, Icon, IconButton, Input, LoadingSkeleton, Modal, PageHeader, Select, Textarea, buttonClassName } from "@/components/ui/Primitives";
+import { ActionMenu, Badge, Button, Card, DetailRow, ErrorState, Field, Icon, IconButton, Input, LoadingSkeleton, Modal, PageHeader, Select, Textarea, buttonClassName } from "@/components/ui/Primitives";
 
 interface Question {
   id: number;
@@ -40,6 +40,7 @@ interface AssessmentDetail {
 
 export default function AssessmentDetailPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const { can } = useAuth();
   const toast = useToast();
   const detail = useApi<AssessmentDetail>(`/api/v1/assessments/${params.id}`);
@@ -141,10 +142,42 @@ export default function AssessmentDetailPage() {
           breadcrumb="Assessments"
           actions={
             <>
-              <Link href="/assessments" className={buttonClassName("secondary", "md")}>Back</Link>
-              {assessment && can("assessments.update") && <Button variant="secondary" onClick={togglePublish}>{assessment.is_published ? "Unpublish" : "Publish"}</Button>}
-              {assessment && can("assessments.evaluate") && <Button variant="secondary" onClick={releaseResults} disabled={assessment.release_results}>{assessment.release_results ? "Results released" : "Release results"}</Button>}
-              {assessment && can("assessments.update") && <Button onClick={openCreate}>Add Question</Button>}
+              <Link href="/assessments" className={buttonClassName("secondary", "md")}>
+                <Icon name="back" className="h-4 w-4" />
+                Back
+              </Link>
+              {assessment && can("assessments.update") && (
+                <Button onClick={openCreate}>
+                  <Icon name="add" className="h-4 w-4" />
+                  Add Question
+                </Button>
+              )}
+              {assessment && (
+                <ActionMenu
+                  label="More assessment actions"
+                  size="md"
+                  items={[
+                    {
+                      label: "View results",
+                      icon: "chart",
+                      onSelect: () => router.push(`/assessment-results?assessment=${assessment.id}`),
+                    },
+                    {
+                      label: assessment.is_published ? "Unpublish assessment" : "Publish assessment",
+                      icon: assessment.is_published ? "close" : "approve",
+                      onSelect: () => void togglePublish(),
+                      hidden: !can("assessments.update"),
+                    },
+                    {
+                      label: assessment.release_results ? "Results already released" : "Release results",
+                      icon: "check",
+                      onSelect: () => void releaseResults(),
+                      disabled: assessment.release_results,
+                      hidden: !can("assessments.evaluate"),
+                    },
+                  ]}
+                />
+              )}
             </>
           }
         />

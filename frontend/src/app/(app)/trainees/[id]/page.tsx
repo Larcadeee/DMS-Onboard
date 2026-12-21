@@ -309,9 +309,13 @@ export default function TraineeProfilePage() {
                               <div className="flex items-center gap-2">
                                 <Badge status={complete ? "completed" : "pending"}>{complete ? "Completed" : "Pending"}</Badge>
                                 {can("trainees.update") && enrollment && (
-                                  <Button size="sm" variant="secondary" onClick={() => toggleModule(module.id)}>
-                                    {complete ? "Mark incomplete" : "Mark complete"}
-                                  </Button>
+                                  <IconButton
+                                    label={complete ? "Mark module incomplete" : "Mark module complete"}
+                                    variant="secondary"
+                                    onClick={() => toggleModule(module.id)}
+                                  >
+                                    <Icon name={complete ? "close" : "check"} className="h-4 w-4" />
+                                  </IconButton>
                                 )}
                               </div>
                             </div>
