@@ -162,6 +162,7 @@ export default function ProgramDetailPage() {
                     { key: "status", label: "Status", render: (row) => <Badge status={row.status}>{titleCase(row.status)}</Badge> },
                   ]}
                   emptyTitle="No trainees assigned"
+                  emptyIcon="trainees"
                 />
               </Card>
             )}

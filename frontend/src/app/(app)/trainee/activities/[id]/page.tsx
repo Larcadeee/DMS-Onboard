@@ -22,6 +22,8 @@ interface Material {
   original_filename?: string | null;
   mime_type?: string | null;
   document_type?: string | null;
+  external_url?: string | null;
+  has_file?: boolean;
 }
 
 interface Assessment {
@@ -97,7 +99,7 @@ export default function TraineeActivityPage() {
     if (!data) return;
 
     if (!allStepsDone) {
-      toast.notify("Verify every step before requesting mentor sign-off.", "error");
+      toast.notify("Complete every step before finishing this activity.", "error");
       return;
     }
 
@@ -108,7 +110,7 @@ export default function TraineeActivityPage() {
         complete: true,
         checklist: steps.map(() => true),
       });
-      toast.notify("Activity submitted for mentor sign-off.", "success");
+      toast.notify("Activity completed. Your supervisor has been notified.", "success");
       await refetch();
     } catch (err) {
       toast.notify(err instanceof Error ? err.message : "Unable to complete this activity.", "error");
@@ -136,6 +138,8 @@ export default function TraineeActivityPage() {
   return (
       <div className="space-y-5">
         <nav className="flex flex-wrap items-center gap-1.5 text-xs text-muted" aria-label="Breadcrumb">
+          <Link href="/trainee/onboarding" className="hover:text-ink">Onboarding</Link>
+          <span aria-hidden="true">/</span>
           <Link href="/trainee/program" className="hover:text-ink">Training Programme</Link>
           <span aria-hidden="true">/</span>
           <span className="font-mono">{activity.code}</span>
@@ -156,7 +160,7 @@ export default function TraineeActivityPage() {
               loading={completing}
             >
               <Icon name="check" className="h-4 w-4" />
-              {isCompleted ? "Activity Completed" : completing ? "Submitting..." : "Request Mentor Sign-Off"}
+              {isCompleted ? "Activity Completed" : completing ? "Finishing..." : "Finish"}
             </Button>
           }
         />
@@ -274,22 +278,36 @@ export default function TraineeActivityPage() {
             <Card title="Reference Documents">
               {activity.materials && activity.materials.length > 0 ? (
                 <ul className="space-y-2">
-                  {activity.materials.map((material) => (
-                    <li key={material.id}>
-                      <a
-                        href={`/api/v1/materials/${material.id}/view`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex items-start justify-between gap-2 rounded-md border border-line px-3 py-2 text-sm transition-colors hover:border-brand/40 hover:bg-surface-low"
-                      >
-                        <span className="min-w-0">
-                          <span className="block truncate font-medium text-ink">{material.title}</span>
-                          <span className="block truncate text-xs text-muted">{material.original_filename ?? titleCase(material.document_type ?? "document")}</span>
-                        </span>
-                        <Icon name="external" className="mt-0.5 h-4 w-4 shrink-0 text-muted" />
-                      </a>
-                    </li>
-                  ))}
+                  {activity.materials.map((material) => {
+                    const isPdf = (material.mime_type ?? "").toLowerCase().includes("pdf")
+                      || (material.original_filename ?? "").toLowerCase().endsWith(".pdf");
+                    const href = material.external_url
+                      ? material.external_url
+                      : isPdf
+                        ? `/api/v1/materials/${material.id}/view`
+                        : `/api/v1/materials/${material.id}/download`;
+
+                    return (
+                      <li key={material.id}>
+                        <a
+                          href={href}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex items-start justify-between gap-2 rounded-md border border-line px-3 py-2 text-sm transition-colors hover:border-brand/40 hover:bg-surface-low"
+                        >
+                          <span className="min-w-0">
+                            <span className="block truncate font-medium text-ink">{material.title}</span>
+                            <span className="block truncate text-xs text-muted">
+                              {material.external_url
+                                ? "External link"
+                                : material.original_filename ?? titleCase(material.document_type ?? "document")}
+                            </span>
+                          </span>
+                          <Icon name={material.external_url || isPdf ? "external" : "download"} className="mt-0.5 h-4 w-4 shrink-0 text-muted" />
+                        </a>
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : (
                 <p className="text-sm text-muted">No reference documents are attached.</p>

@@ -36,6 +36,12 @@ class TraineeController extends Controller
                 'enrollments.attendances',
                 'enrollments.assessmentAttempts.assessment',
                 'enrollments.competencyEvaluations',
+                'programmeEnrollments.programme',
+                'programmeEnrollments.currentPhase',
+                'programmeEnrollments.trainer',
+                'programmeEnrollments.supervisor',
+                'programmeEnrollments.activityProgress',
+                'admissions',
             ])
             ->when($request->filled('search'), function ($q) use ($request) {
                 $s = $request->search;
@@ -47,14 +53,24 @@ class TraineeController extends Controller
                 });
             })
             ->when($request->filled('status'), fn ($q) => $q->where('trainee_status', $request->status))
-            ->when($request->filled('program_id'), fn ($q) => $q->whereHas(
-                'enrollments.curriculumVersion',
-                fn ($v) => $v->where('program_id', $request->program_id)
-            ))
-            ->when($request->filled('trainer_id'), fn ($q) => $q->whereHas(
-                'enrollments',
-                fn ($e) => $e->where('assigned_trainer_id', $request->trainer_id)
-            ))
+            ->when($request->filled('program_id'), fn ($q) => $q->where(function ($inner) use ($request) {
+                $inner->whereHas(
+                    'enrollments.curriculumVersion',
+                    fn ($v) => $v->where('program_id', $request->program_id)
+                )->orWhereHas(
+                    'programmeEnrollments',
+                    fn ($e) => $e->where('programme_id', $request->program_id)
+                );
+            }))
+            ->when($request->filled('trainer_id'), fn ($q) => $q->where(function ($inner) use ($request) {
+                $inner->whereHas(
+                    'enrollments',
+                    fn ($e) => $e->where('assigned_trainer_id', $request->trainer_id)
+                )->orWhereHas(
+                    'programmeEnrollments',
+                    fn ($e) => $e->where('assigned_trainer_id', $request->trainer_id)
+                );
+            }))
             ->when($request->filled('date_from'), fn ($q) => $q->whereDate('created_at', '>=', $request->date_from))
             ->when($request->filled('date_to'), fn ($q) => $q->whereDate('created_at', '<=', $request->date_to));
 
@@ -62,6 +78,11 @@ class TraineeController extends Controller
 
         $paginator->getCollection()->transform(function ($trainee) use ($calculator) {
             $enrollment = $trainee->enrollments->sortByDesc('created_at')->first();
+            $programmeEnrollment = $trainee->programmeEnrollments->sortByDesc('created_at')->first();
+            $admission = $trainee->admissions
+                ->where('programme_id', $programmeEnrollment?->programme_id)
+                ->sortByDesc('created_at')
+                ->first() ?? $trainee->admissions->sortByDesc('created_at')->first();
             $progress = $enrollment ? $calculator->forEnrollment($enrollment) : null;
 
             return [
@@ -75,13 +96,15 @@ class TraineeController extends Controller
                 'contact_number' => $trainee->contact_number,
                 'employment_status' => $trainee->employment_status,
                 'status' => $trainee->trainee_status,
-                'program' => $enrollment?->curriculumVersion?->program?->name,
-                'program_id' => $enrollment?->curriculumVersion?->program_id,
-                'trainer' => $enrollment?->trainer?->name,
-                'start_date' => $enrollment?->started_at ?? $enrollment?->enrolled_at,
-                'current_phase' => $enrollment?->currentPhase?->name,
-                'progress' => $progress['progress'] ?? 0,
-                'enrollment_id' => $enrollment?->id,
+                'program' => $enrollment?->curriculumVersion?->program?->name ?? $programmeEnrollment?->programme?->name,
+                'program_id' => $enrollment?->curriculumVersion?->program_id ?? $programmeEnrollment?->programme_id,
+                'trainer' => $enrollment?->trainer?->name ?? $programmeEnrollment?->trainer?->name,
+                'start_date' => $enrollment?->started_at ?? $enrollment?->enrolled_at ?? $programmeEnrollment?->started_at,
+                'current_phase' => $enrollment?->currentPhase?->name ?? $programmeEnrollment?->currentPhase?->display_name,
+                'progress' => $progress['progress'] ?? $programmeEnrollment?->progress_percent ?? 0,
+                'enrollment_id' => $enrollment?->id ?? $programmeEnrollment?->id,
+                'admission_id' => $admission?->id,
+                'admission_status' => $admission?->status,
                 'created_at' => $trainee->created_at,
             ];
         });

@@ -21,7 +21,7 @@ export const traineeNavGroups: NavGroup[] = [
       { name: "Onboarding", href: "/trainee/onboarding", icon: "flag" },
       { name: "Dashboard", href: "/trainee/dashboard", icon: "dashboard" },
       { name: "Training Programme", href: "/trainee/program", icon: "program" },
-      { name: "Available Programmes", href: "/programmes", icon: "layers", permission: "programs.view" },
+      { name: "Available Programmes", href: "/programmes", icon: "layers" },
       { name: "Activity Details", href: "/trainee/activity", icon: "activity", match: ["/trainee/activities"] },
       { name: "Daily Journals", href: "/trainee/journals", icon: "journal" },
       { name: "Assessments", href: "/trainee/assessments", icon: "quiz" },

@@ -5,6 +5,7 @@ import { api, query, type Paginated } from "@/lib/api/client";
 import { useApi, useDebounced } from "@/lib/hooks";
 import { Button, Card, controlClass, Field, FormGrid, Input, Modal, PageHeader, PageShell, Pagination, SearchInput, Select, StatCard, StatGrid, Textarea, Toolbar } from "./Primitives";
 import { DataTable, type Column } from "./DataTable";
+import type { IconName } from "./Icon";
 import { useToast } from "./Toast";
 
 export type ResourceRow = Record<string, unknown>;
@@ -44,8 +45,10 @@ export function ResourcePage({
   rowActions,
   extraParams = {},
   transformForm,
+  validateForm,
   formTitle,
   emptyDescription,
+  emptyIcon,
   deleteConfirmation = "This action cannot be undone. Continue?",
   onSaved,
   headerActions,
@@ -66,8 +69,10 @@ export function ResourcePage({
   rowActions?: (row: ResourceRow, helpers: { edit: (row: ResourceRow) => void; remove: (row: ResourceRow) => void; refresh: () => void }) => ReactNode;
   extraParams?: Record<string, string>;
   transformForm?: (values: Record<string, unknown>) => Record<string, unknown> | FormData;
+  validateForm?: (values: Record<string, unknown>) => string | void | Promise<string | void>;
   formTitle?: { create: string; edit: string };
   emptyDescription?: string;
+  emptyIcon?: IconName;
   deleteConfirmation?: string;
   onSaved?: () => void;
   headerActions?: ReactNode;
@@ -130,6 +135,12 @@ export function ResourcePage({
     setFormError("");
 
     try {
+      const validationMessage = await validateForm?.(values);
+      if (validationMessage) {
+        setFormError(validationMessage);
+        return;
+      }
+
       const payload = transformForm ? transformForm(values) : values;
       const identifier = editing?.id;
 
@@ -227,6 +238,7 @@ export function ResourcePage({
           error={list.error}
           onRetry={list.refetch}
           emptyDescription={emptyDescription}
+          emptyIcon={emptyIcon}
           emptyAction={canManage ? <Button size="sm" onClick={openCreate}>{createLabel}</Button> : undefined}
         />
 
@@ -267,7 +279,7 @@ export function ResourcePage({
               <Field
                 key={field.name}
                 label={field.label}
-                required={field.required}
+                required={field.type === "file" ? Boolean(field.required && !editing) : field.required}
                 hint={field.hint}
                 className={field.colSpan === 2 ? "sm:col-span-2" : undefined}
               >
@@ -288,12 +300,24 @@ export function ResourcePage({
                     className="h-4 w-4 rounded border-line-strong"
                   />
                 ) : field.type === "file" ? (
-                  <input
-                    type="file"
-                    accept={field.accept}
-                    onChange={(event) => setValues({ ...values, [field.name]: event.target.files?.[0] ?? "" })}
-                    className={`${controlClass} py-2`}
-                  />
+                  <div className="space-y-1.5">
+                    <input
+                      type="file"
+                      name={field.name}
+                      accept={field.accept}
+                      required={Boolean(field.required && !editing)}
+                      onChange={(event) => setValues({ ...values, [field.name]: event.target.files?.[0] ?? "" })}
+                      className={`${controlClass} py-2`}
+                    />
+                    {value instanceof File && (
+                      <p className="text-xs text-muted">
+                        Selected: {value.name} ({Math.max(1, Math.round(value.size / 1024))} KB)
+                      </p>
+                    )}
+                    {editing && !(value instanceof File) && typeof editing.original_filename === "string" && editing.original_filename && (
+                      <p className="text-xs text-muted">Current file: {editing.original_filename}</p>
+                    )}
+                  </div>
                 ) : (
                   <Input
                     type={field.type ?? "text"}

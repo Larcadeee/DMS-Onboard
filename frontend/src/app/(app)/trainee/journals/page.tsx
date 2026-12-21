@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { api } from "@/lib/api/client";
+import { api, downloadFile } from "@/lib/api/client";
 import { useApi } from "@/lib/hooks";
 import { useToast } from "@/components/ui/Toast";
 import { formatDate, titleCase } from "@/lib/format";
@@ -13,12 +13,21 @@ import {
   EmptyState,
   ErrorState,
   ActionIcon,
+  Icon,
+  IconButton,
   Modal,
   PageHeader,
   PageLoading,
   Textarea,
   cn,
 } from "@/components/ui/Primitives";
+
+interface JournalAttachment {
+  id: number;
+  original_filename: string;
+  mime_type?: string | null;
+  file_size?: number | null;
+}
 
 interface Journal {
   id: number;
@@ -35,6 +44,7 @@ interface Journal {
   submitted_at?: string | null;
   reviewed_at?: string | null;
   reviewer?: { id: number; name: string } | null;
+  attachments?: JournalAttachment[];
 }
 
 interface JournalsData {
@@ -77,7 +87,11 @@ export default function TraineeJournalsPage() {
   const [open, setOpen] = useState(false);
   const [activeDay, setActiveDay] = useState<number | null>(null);
   const [form, setForm] = useState<Record<string, string>>(emptyForm);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [removingAttachmentId, setRemovingAttachmentId] = useState<number | null>(null);
+  const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState<"draft" | "submit" | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
 
   const journals = useMemo(() => data?.journals ?? [], [data?.journals]);
   const summary = data?.summary;
@@ -99,9 +113,67 @@ export default function TraineeJournalsPage() {
   }, [summary?.current_day, searchParams]);
 
   useEffect(() => {
-    if (!open) return;
-    setForm({ ...emptyForm, ...Object.fromEntries(fields.map(({ key }) => [key, String(activeJournal?.[key] ?? "")])) });
+    if (!open || !activeDay) return;
+
+    const serverForm = {
+      ...emptyForm,
+      ...Object.fromEntries(fields.map(({ key }) => [key, String(activeJournal?.[key] ?? "")])),
+    };
+
+    let restored = false;
+
+    if (activeJournal?.status !== "reviewed" && typeof window !== "undefined") {
+      try {
+        const stored = window.localStorage.getItem(`trainee-journal-draft-${activeDay}`);
+        const parsed = stored ? (JSON.parse(stored) as Record<string, string>) : null;
+
+        if (parsed && Object.values(parsed).some((value) => String(value).trim() !== "")) {
+          setForm({ ...serverForm, ...parsed });
+          restored = true;
+        }
+      } catch {
+        // Ignore a corrupt local draft and fall back to the server copy.
+      }
+    }
+
+    if (!restored) setForm(serverForm);
+    setDraftRestored(restored);
+    setPendingFiles([]);
+    setFormError("");
   }, [activeJournal, open, activeDay]);
+
+  // Warn before a refresh/tab close discards unsaved journal content.
+  useEffect(() => {
+    if (!open) return;
+
+    const handler = (event: BeforeUnloadEvent) => {
+      if (Object.values(form).some((value) => String(value).trim() !== "")) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [open, form]);
+
+  const draftKey = activeDay ? `trainee-journal-draft-${activeDay}` : null;
+
+  function updateField(key: string, value: string) {
+    setForm((current) => {
+      const next = { ...current, [key]: value };
+
+      if (draftKey && activeJournal?.status !== "reviewed") {
+        try {
+          window.localStorage.setItem(draftKey, JSON.stringify(next));
+        } catch {
+          // Storage may be unavailable (private mode); the server copy still works.
+        }
+      }
+
+      return next;
+    });
+  }
 
   function openEntry(day: number) {
     setActiveDay(day);
@@ -115,21 +187,86 @@ export default function TraineeJournalsPage() {
     }
   }
 
+  const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+  const ALLOWED_EXTENSIONS = [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".png", ".jpg", ".jpeg", ".webp", ".txt"];
+
+  function handleAddFiles(fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return;
+    setFormError("");
+
+    const accepted: File[] = [];
+    for (const file of Array.from(fileList)) {
+      const lower = file.name.toLowerCase();
+      if (!ALLOWED_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
+        setFormError(`"${file.name}" is not a supported format. Accepted: PDF, Word, Excel, PowerPoint, PNG, JPG, WebP, TXT.`);
+        continue;
+      }
+      if (file.size === 0) {
+        setFormError(`"${file.name}" is empty.`);
+        continue;
+      }
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        setFormError(`"${file.name}" exceeds the 20 MB limit.`);
+        continue;
+      }
+      accepted.push(file);
+    }
+
+    if (accepted.length > 0) {
+      setPendingFiles((current) => [...current, ...accepted].slice(0, 10));
+    }
+  }
+
+  async function handleRemoveAttachment(attachment: JournalAttachment) {
+    if (!activeDay) return;
+    if (!window.confirm(`Remove "${attachment.original_filename}"?`)) return;
+    setRemovingAttachmentId(attachment.id);
+    setFormError("");
+    try {
+      await api.delete(`/api/v1/my/daily-journals/${activeDay}/attachments/${attachment.id}`);
+      toast.notify("Attachment removed.", "success");
+      await refetch();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Unable to remove attachment.");
+    } finally {
+      setRemovingAttachmentId(null);
+    }
+  }
+
   async function save(submit: boolean) {
     if (!activeDay) return;
+    setFormError("");
+
+    if (submit && !form.accomplishments?.trim()) {
+      const msg = "Please add your daily accomplishments before submitting.";
+      setFormError(msg);
+      toast.notify(msg, "error");
+      return;
+    }
 
     setSaving(submit ? "submit" : "draft");
 
     try {
-      await api.put(`/api/v1/my/daily-journals/${activeDay}`, {
-        ...form,
-        submit,
+      const payload = new FormData();
+      Object.entries(form).forEach(([key, value]) => {
+        payload.append(key, value ?? "");
       });
+      payload.append("submit", submit ? "1" : "0");
+      pendingFiles.forEach((file) => payload.append("attachments[]", file));
+
+      await api.post(`/api/v1/my/daily-journals/${activeDay}`, payload);
+      if (draftKey) window.localStorage.removeItem(draftKey);
+      setPendingFiles([]);
+      setDraftRestored(false);
       toast.notify(submit ? "Journal submitted for mentor review." : "Journal saved as draft.", "success");
       await refetch();
-      setOpen(false);
+      if (submit) {
+        setOpen(false);
+      }
     } catch (err) {
-      toast.notify(err instanceof Error ? err.message : "Unable to save this journal.", "error");
+      const msg = err instanceof Error ? err.message : "Unable to save this journal.";
+      setFormError(msg);
+      toast.notify(msg, "error");
     } finally {
       setSaving(null);
     }
@@ -220,7 +357,7 @@ export default function TraineeJournalsPage() {
             }
           >
             {filtered.length === 0 ? (
-              <EmptyState
+              <EmptyState icon="journal"
                 title="No journal entries yet"
                 description="Start with today's reflection prompt. Entries are saved as drafts until you submit them."
                 action={<Button size="sm" onClick={() => openEntry(summary.current_day)}>Write an entry</Button>}
@@ -327,6 +464,16 @@ export default function TraineeJournalsPage() {
         }
       >
         <div className="space-y-4">
+          {formError && (
+            <p role="alert" className="rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 text-xs leading-5 text-danger">
+              {formError}
+            </p>
+          )}
+          {draftRestored && (
+            <p className="rounded-md border border-warning-border bg-warning-soft px-3.5 py-2.5 text-xs leading-5 text-warning">
+              An unsaved draft was restored from this browser. Review it before saving.
+            </p>
+          )}
           <div className="rounded-md border border-line bg-surface-low p-3">
             <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">Related activities</p>
             <ul className="mt-1.5 space-y-1">
@@ -342,16 +489,115 @@ export default function TraineeJournalsPage() {
           <div className="grid gap-4 sm:grid-cols-2">
             {fields.map(({ key, label, hint }) => (
               <label key={key} className="block">
-                <span className="mb-1.5 block text-xs font-semibold text-ink-soft">{label}</span>
+                <span className="mb-1.5 block text-xs font-semibold text-ink-soft">
+                  {label}
+                  {key === "accomplishments" && <span className="ml-1 text-danger" aria-hidden="true">*</span>}
+                </span>
                 <Textarea
                   className="min-h-24 w-full"
                   value={form[key] ?? ""}
                   placeholder={hint}
                   disabled={activeJournal?.status === "reviewed"}
-                  onChange={(event) => setForm((current) => ({ ...current, [key]: event.target.value }))}
+                  onChange={(event) => updateField(key, event.target.value)}
                 />
               </label>
             ))}
+          </div>
+
+          <div className="rounded-md border border-line bg-surface-low p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold text-ink-soft">Attachments</p>
+                <p className="text-[11px] text-muted">PDF, Word, Excel, PowerPoint, images or TXT · up to 20 MB each</p>
+              </div>
+              {activeJournal?.status !== "reviewed" && (
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-line-strong bg-surface px-3 py-1.5 text-xs font-medium text-ink-soft hover:bg-canvas">
+                  <Icon name="upload" className="h-3.5 w-3.5" />
+                  Add files
+                  <input
+                    type="file"
+                    multiple
+                    accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.png,.jpg,.jpeg,.webp,.txt"
+                    className="sr-only"
+                    onChange={(event) => {
+                      handleAddFiles(event.target.files);
+                      event.target.value = "";
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+
+            {pendingFiles.length > 0 && (
+              <ul className="space-y-1.5">
+                {pendingFiles.map((file, index) => (
+                  <li key={`${file.name}-${index}`} className="flex items-center justify-between gap-2 rounded border border-brand/25 bg-brand-soft/40 px-2.5 py-1.5 text-xs">
+                    <span className="truncate font-medium text-ink">
+                      {file.name} <span className="font-normal text-muted">({Math.max(1, Math.round(file.size / 1024))} KB · pending upload)</span>
+                    </span>
+                    <IconButton
+                      label={`Remove ${file.name}`}
+                      onClick={() => setPendingFiles((current) => current.filter((_, idx) => idx !== index))}
+                    >
+                      <Icon name="close" className="h-3.5 w-3.5" />
+                    </IconButton>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {(activeJournal?.attachments?.length ?? 0) > 0 && (
+              <ul className="space-y-1.5">
+                {activeJournal!.attachments!.map((attachment) => {
+                  const isInline = (attachment.mime_type ?? "").toLowerCase().includes("pdf")
+                    || (attachment.mime_type ?? "").toLowerCase().startsWith("image/");
+                  return (
+                    <li key={attachment.id} className="flex items-center justify-between gap-2 rounded border border-line bg-surface px-2.5 py-1.5 text-xs">
+                      <span className="truncate font-medium text-ink">
+                        {attachment.original_filename}
+                        {attachment.file_size ? (
+                          <span className="ml-1 font-normal text-muted">({Math.max(1, Math.round(attachment.file_size / 1024))} KB)</span>
+                        ) : null}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {isInline && (
+                          <a
+                            href={`/api/v1/daily-journals/attachments/${attachment.id}/view`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-canvas hover:text-ink"
+                            title="View attachment"
+                            aria-label={`View ${attachment.original_filename}`}
+                          >
+                            <Icon name="view" className="h-3.5 w-3.5" />
+                          </a>
+                        )}
+                        <IconButton
+                          label={`Download ${attachment.original_filename}`}
+                          onClick={() => void downloadFile(`/api/v1/daily-journals/attachments/${attachment.id}/download`, attachment.original_filename)}
+                        >
+                          <Icon name="download" className="h-3.5 w-3.5" />
+                        </IconButton>
+                        {activeJournal?.status !== "reviewed" && (
+                          <IconButton
+                            label={`Delete ${attachment.original_filename}`}
+                            disabled={removingAttachmentId === attachment.id}
+                            className="text-danger hover:text-danger"
+                            onClick={() => void handleRemoveAttachment(attachment)}
+                          >
+                            <Icon name="delete" className="h-3.5 w-3.5" />
+                          </IconButton>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            {pendingFiles.length === 0 && (activeJournal?.attachments?.length ?? 0) === 0 && (
+              <p className="text-xs text-muted">No attachments added yet.</p>
+            )}
           </div>
 
           {activeJournal?.supervisor_feedback ? (

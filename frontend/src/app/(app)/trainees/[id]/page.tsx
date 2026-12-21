@@ -24,6 +24,7 @@ import {
   Tabs,
   Field,
   Input, buttonClassName } from "@/components/ui/Primitives";
+import { Avatar } from "@/components/ui/Avatar";
 import { DataTable } from "@/components/ui/DataTable";
 
 interface DocumentItem {
@@ -87,7 +88,7 @@ interface TraineeDetail {
     employment_status: string;
     trainee_status: string;
     date_of_birth?: string;
-    user?: { email: string; last_login_at?: string };
+    user?: { id?: number; name?: string; email: string; avatar_url?: string | null; last_login_at?: string };
     documents: DocumentItem[];
   };
   enrollment: {
@@ -189,6 +190,7 @@ export default function TraineeProfilePage() {
           title={trainee ? `${trainee.first_name} ${trainee.last_name}` : "Trainee Profile"}
           description={trainee ? `${trainee.trainee_number} · ${titleCase(trainee.employment_status)}` : undefined}
           breadcrumb="Trainees"
+          badge={trainee ? <Avatar src={trainee.user?.avatar_url} name={`${trainee.first_name} ${trainee.last_name}`} size="sm" /> : undefined}
           actions={
             <>
               <Link href="/trainees" className={buttonClassName("secondary", "md")}>Back to list</Link>
@@ -339,6 +341,7 @@ export default function TraineeProfilePage() {
                     { key: "remarks", label: "Remarks", render: (row) => row.remarks ?? "—" },
                   ]}
                   emptyTitle="No attendance records"
+                  emptyIcon="attendance"
                 />
               </Card>
             )}
@@ -356,6 +359,7 @@ export default function TraineeProfilePage() {
                     { key: "status", label: "Status", render: (row) => <Badge status={row.status}>{titleCase(row.status)}</Badge> },
                   ]}
                   emptyTitle="No assessment attempts"
+                  emptyIcon="quiz"
                 />
               </Card>
             )}
@@ -372,6 +376,7 @@ export default function TraineeProfilePage() {
                     { key: "evaluated", label: "Evaluated", render: (row) => formatDate(row.evaluated_at) },
                   ]}
                   emptyTitle="No competency evaluations"
+                  emptyIcon="competencies"
                 />
               </Card>
             )}
@@ -420,6 +425,7 @@ export default function TraineeProfilePage() {
                     { key: "status", label: "Status", render: (row) => <Badge status={row.status}>{titleCase(row.status)}</Badge> },
                   ]}
                   emptyTitle="No training history"
+                  emptyIcon="history"
                 />
               </Card>
             )}

@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { EmptyState, ErrorState, LoadingSkeleton } from "./Primitives";
+import type { IconName } from "./Icon";
 
 export interface Column<T> {
   key: string;
@@ -19,6 +20,7 @@ export function DataTable<T>({
   emptyTitle = "No records found",
   emptyDescription,
   emptyAction,
+  emptyIcon,
   keyField = "id",
 }: {
   columns: Column<T>[];
@@ -29,13 +31,14 @@ export function DataTable<T>({
   emptyTitle?: string;
   emptyDescription?: string;
   emptyAction?: ReactNode;
+  emptyIcon?: IconName;
   keyField?: string;
 }) {
   if (loading) return <LoadingSkeleton rows={6} />;
   if (error) return <ErrorState message={error} onRetry={onRetry} />;
 
   if (rows.length === 0) {
-    return <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />;
+    return <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} icon={emptyIcon} />;
   }
 
   return (

@@ -110,8 +110,14 @@ export async function apiRequest(
       window.dispatchEvent(new CustomEvent(AUTH_UNAUTHORIZED_EVENT));
     }
 
+    const firstFieldError = data?.errors && typeof data.errors === "object"
+      ? Object.values(data.errors as Record<string, string[] | string>)
+          .flat()
+          .find((msg): msg is string => typeof msg === "string" && msg.trim() !== "")
+      : undefined;
+
     throw new ApiError(
-      data.message || `Request failed (${response.status}).`,
+      firstFieldError || data.message || `Request failed (${response.status}).`,
       response.status,
       data.errors
     );

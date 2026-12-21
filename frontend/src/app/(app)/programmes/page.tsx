@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { api, type Paginated } from "@/lib/api/client";
 import { useApi } from "@/lib/hooks";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/components/ui/Toast";
 import { formatDate, titleCase } from "@/lib/format";
-import { Badge, Button, Card, EmptyState, ErrorState, Field, Icon, IconButton, Input, Modal, PageHeader, PageLoading, Select, Tabs, Textarea } from "@/components/ui";
+import { Badge, Button, Card, EmptyState, ErrorState, Field, Icon, IconButton, Input, Modal, PageHeader, PageLoading, ScheduleDayPicker, Select, Tabs, Textarea } from "@/components/ui";
 
 interface ActivityMaterial {
   id: number;
@@ -70,6 +71,13 @@ interface Programme {
   total_duration_hours?: number | null;
   created_by?: string;
   created_at: string;
+  my_admission?: {
+    id: number;
+    status: string;
+    admission_date?: string | null;
+    admitted_at?: string | null;
+    remarks?: string | null;
+  } | null;
 }
 
 interface ProgrammeResponse {
@@ -107,12 +115,19 @@ function parseLines(value: unknown): string[] {
 
 export default function ProgrammesPage() {
   const { can } = useAuth();
+  const router = useRouter();
   const toast = useToast();
   const manage = can("programs.update");
   const canViewAdmissions = can("trainees.view");
   const canAdmit = can("trainees.create");
+  // Trainees (and other roles without staff programme visibility) get a
+  // read-only catalogue with a separate detail modal instead of the full
+  // management structure rendered inline.
+  const traineeCatalogue = !manage && !canViewAdmissions;
+  const staffStructure = manage || canViewAdmissions;
   const [applying, setApplying] = useState(false);
   const [programmeId, setProgrammeId] = useState("");
+  const [viewProgrammeId, setViewProgrammeId] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<"structure" | "admissions">("structure");
   const [modal, setModal] = useState<{ type: "programme" | "phase" | "activity"; phaseId?: number; id?: number } | null>(null);
   const [form, setForm] = useState<Record<string, string | boolean | number | number[] | null>>({});
@@ -120,17 +135,20 @@ export default function ProgrammesPage() {
   const [error, setError] = useState("");
   const [admissionDate, setAdmissionDate] = useState(() => new Date().toISOString().split("T")[0]);
 
-  const programmes = useApi<Paginated<Programme>>("/api/v1/programmes");
-  const programme = useApi<ProgrammeResponse>(programmeId ? `/api/v1/programmes/${programmeId}` : null);
+  const programmes = useApi<Paginated<Programme>>("/api/v1/programmes?per_page=100");
+  const programme = useApi<ProgrammeResponse>(staffStructure && programmeId ? `/api/v1/programmes/${programmeId}` : null);
+  const viewedProgramme = useApi<ProgrammeResponse>(viewProgrammeId ? `/api/v1/programmes/${viewProgrammeId}` : null);
   const admissions = useApi<Paginated<AdmissionRow>>(
     canViewAdmissions && programme.data ? `/api/v1/programmes/${programme.data.programme.id}/admissions` : null
   );
 
   useEffect(() => {
-    if (programmeId || !programmes.data?.data.length) return;
-    const requested = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("programme") : null;
+    if (!staffStructure || programmeId || !programmes.data?.data.length) return;
+    const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+    const requested = params?.get("programme") ?? null;
     setProgrammeId(requested ?? String(programmes.data.data[0].id));
-  }, [programmes.data, programmeId]);
+    if (params?.get("tab") === "admissions") setActiveTab("admissions");
+  }, [staffStructure, programmes.data, programmeId]);
 
   const reload = useCallback(async () => {
     await programme.refetch();
@@ -281,6 +299,183 @@ export default function ProgrammesPage() {
     }
   }
 
+  async function applyToProgramme(target: Programme) {
+    setApplying(true);
+
+    try {
+      await api.post(`/api/v1/programmes/${target.id}/apply`, {});
+      toast.notify("Application submitted for review.");
+      // Ensure the new admission status is persisted before leaving the page.
+      await programmes.refetch();
+      router.push("/trainee/onboarding");
+    } catch (err) {
+      toast.notify(err instanceof Error ? err.message : "Unable to submit application.", "error");
+    } finally {
+      setApplying(false);
+    }
+  }
+
+  if (traineeCatalogue) {
+    const list = programmes.data?.data ?? [];
+    const viewed = viewedProgramme.data;
+
+    return (
+      <>
+        <div className="space-y-5">
+          <PageHeader
+            title="Available Programmes"
+            description="Browse the onboarding programmes published by your section. Inspect a programme before applying."
+            breadcrumb="Training Management"
+          />
+
+          {programmes.loading && !programmes.data && <PageLoading label="Loading programmes" />}
+          {programmes.error && <ErrorState message={programmes.error} onRetry={programmes.refetch} />}
+
+          {!programmes.loading && programmes.data && list.length === 0 && (
+            <Card>
+              <EmptyState
+                icon="program"
+                title="No programmes available"
+                description="Check back once an administrator publishes an onboarding programme."
+              />
+            </Card>
+          )}
+
+          <div className="space-y-3">
+            {list.map((item) => {
+              const admission = item.my_admission;
+              const canApply = !admission || admission.status === "rejected";
+              const admissionLabel = admission
+                ? admission.status === "pending"
+                  ? "Application Pending"
+                  : admission.status === "admitted"
+                    ? "Admitted"
+                    : "Application Rejected"
+                : null;
+
+              return (
+                <Card key={item.id}>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-mono text-[11px] text-muted">{item.code}</p>
+                      <h2 className="font-display text-base font-semibold text-ink">{item.name}</h2>
+                      {item.description && <p className="mt-1 max-w-3xl text-sm text-muted">{item.description}</p>}
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <Badge status={item.status}>{titleCase(item.status)}</Badge>
+                        <Badge status="info">{item.total_training_days} training days</Badge>
+                        {item.phases_count != null && <Badge status="pending">{item.phases_count} phases</Badge>}
+                        {item.total_duration_hours != null && <Badge status="pending">{Number(item.total_duration_hours)}h</Badge>}
+                        {admission && <Badge status={admission.status}>{admissionLabel}</Badge>}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <Button size="sm" variant="secondary" onClick={() => setViewProgrammeId(item.id)}>
+                        <Icon name="view" className="h-4 w-4" />
+                        View
+                      </Button>
+                      {admission?.status === "admitted" ? (
+                        <Button size="sm" onClick={() => router.push(`/trainee/onboarding?programme=${item.id}`)}>
+                          <Icon name="flag" className="h-4 w-4" />
+                          Continue Onboarding
+                        </Button>
+                      ) : canApply && (
+                        <Button size="sm" loading={applying} onClick={() => applyToProgramme(item)}>
+                          {admission?.status === "rejected" ? "Re-apply" : "Apply"}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        </div>
+
+        <Modal
+          open={viewProgrammeId !== null}
+          title="Programme Details"
+          description={viewed ? `${viewed.programme.code} · ${viewed.programme.name}` : undefined}
+          onClose={() => setViewProgrammeId(null)}
+          wide
+          footer={<Button variant="secondary" onClick={() => setViewProgrammeId(null)}>Close</Button>}
+        >
+          {viewedProgramme.loading && !viewed ? (
+            <PageLoading label="Loading programme structure" />
+          ) : viewedProgramme.error ? (
+            <ErrorState message={viewedProgramme.error} onRetry={viewedProgramme.refetch} />
+          ) : viewed ? (
+            <div className="space-y-5">
+              <section className="rounded-lg border border-line bg-surface-low p-4">
+                <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">Programme</p>
+                <h3 className="mt-1 font-display text-lg font-semibold text-ink">{viewed.programme.name}</h3>
+                <p className="mt-1 text-sm text-ink-soft">{viewed.programme.description || "No description provided."}</p>
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  <Badge status="active">{viewed.programme.total_training_days} training days</Badge>
+                  {viewed.programme.total_duration_hours != null && (
+                    <Badge status="info">{Number(viewed.programme.total_duration_hours)}h total</Badge>
+                  )}
+                  {viewed.programme.start_date && (
+                    <Badge status="pending">Starts {formatDate(viewed.programme.start_date)}</Badge>
+                  )}
+                  {viewed.programme.end_date && (
+                    <Badge status="pending">Ends {formatDate(viewed.programme.end_date)}</Badge>
+                  )}
+                </div>
+              </section>
+
+              <section className="space-y-3">
+                <h4 className="text-xs font-semibold uppercase tracking-[0.08em] text-muted">Phases, Modules and Activities</h4>
+                {viewed.phases.length === 0 ? (
+                  <EmptyState icon="layers" title="No phases published" description="This programme does not have any phases yet." />
+                ) : (
+                  viewed.phases.map((phase) => (
+                    <div key={phase.id} className="rounded-lg border border-line p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-medium text-ink">Phase {phase.phase_number} · {phase.display_name}</p>
+                        <Badge status="pending">{phase.activities_count} activities</Badge>
+                      </div>
+                      {phase.description && <p className="mt-1 text-xs text-muted">{phase.description}</p>}
+
+                      {phase.activities.length === 0 ? (
+                        <p className="mt-2 text-xs text-muted">No activities in this phase.</p>
+                      ) : (
+                        <ul className="mt-3 space-y-2">
+                          {phase.activities.map((activity) => (
+                            <li key={activity.id} className="rounded-md border border-line bg-surface px-3 py-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-sm font-medium text-ink">
+                                  <span className="font-mono text-[11px] text-muted">{activity.code}</span> · {activity.title}
+                                </p>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {activity.scheduled_days.length > 0 && (
+                                    <Badge status="info">Days {activity.scheduled_days.join(", ")}</Badge>
+                                  )}
+                                  {activity.duration_hours != null && (
+                                    <Badge status="pending">{Number(activity.duration_hours)}h</Badge>
+                                  )}
+                                </div>
+                              </div>
+                              {(activity.materials?.length ?? 0) > 0 && (
+                                <p className="mt-1 text-xs text-muted">
+                                  Materials: {(activity.materials ?? []).map((material) => material.title).join(", ")}
+                                </p>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ))
+                )}
+              </section>
+            </div>
+          ) : null}
+        </Modal>
+      </>
+    );
+  }
+
   return (
     <>
       <div className="space-y-5">
@@ -369,7 +564,7 @@ export default function ProgrammesPage() {
 
         {!programmes.loading && programmes.data && programmes.data.data.length === 0 && (
           <Card>
-            <EmptyState
+            <EmptyState icon="program"
               title="No programmes configured"
               description="Use the Add Programme button to create the first onboarding programme."
             />
@@ -455,8 +650,8 @@ export default function ProgrammesPage() {
                           <IconButton label="Edit phase" onClick={() => openPhase(phase.id, phase)}>
                             <Icon name="edit" className="h-4 w-4" />
                           </IconButton>
-                          <IconButton label="Delete phase" variant="danger-ghost" onClick={() => remove("phase", phase.id)}>
-                            <Icon name="delete" className="h-4 w-4" />
+                          <IconButton label="Archive phase" variant="danger-ghost" onClick={() => remove("phase", phase.id)}>
+                            <Icon name="archive" className="h-4 w-4" />
                           </IconButton>
                         </div>
                       )}
@@ -489,8 +684,8 @@ export default function ProgrammesPage() {
                                   <IconButton label="Edit activity" onClick={() => openActivity(phase.id, activity)}>
                                     <Icon name="edit" className="h-4 w-4" />
                                   </IconButton>
-                                  <IconButton label="Delete activity" variant="danger-ghost" onClick={() => remove("activity", activity.id)}>
-                                    <Icon name="delete" className="h-4 w-4" />
+                                  <IconButton label="Archive activity" variant="danger-ghost" onClick={() => remove("activity", activity.id)}>
+                                    <Icon name="archive" className="h-4 w-4" />
                                   </IconButton>
                                 </div>
                               )}
@@ -733,9 +928,12 @@ export default function ProgrammesPage() {
               <Field label="Instructions / Steps" hint="One step per line. Used as the activity checklist." className="sm:col-span-2">
                 <Textarea rows={3} value={String(form.activity_steps ?? "")} onChange={(e) => setForm({ ...form, activity_steps: e.target.value })} />
               </Field>
-              <Field label="Scheduled Days (1-13)" className="sm:col-span-2">
-                <Input type="text" value={Array.isArray(form.training_days) ? form.training_days.join(", ") : ""} onChange={(e) => setForm({ ...form, training_days: e.target.value.split(",").map((d) => Number(d.trim())).filter((d) => !isNaN(d) && d >= 1 && d <= 13) })} placeholder="1, 2, 3" />
-                <p className="text-xs text-muted mt-1">Comma-separated training days (1-13). Multiple activities can share the same day.</p>
+              <Field label="Scheduled Days" hint="Multiple activities can share the same training day." className="sm:col-span-2">
+                <ScheduleDayPicker
+                  value={Array.isArray(form.training_days) ? form.training_days as number[] : []}
+                  maxDays={Math.min(13, Math.max(1, Number(programme.data?.programme.total_training_days) || 13))}
+                  onChange={(days) => setForm({ ...form, training_days: days })}
+                />
               </Field>
               <Field label="Process Owner ID"><Input type="number" min={1} value={String(form.process_owner_id ?? "")} onChange={(e) => setForm({ ...form, process_owner_id: e.target.value ? Number(e.target.value) : null })} /></Field>
               <Field label="Required"><Select value={form.is_required === false ? "0" : "1"} onChange={(e) => setForm({ ...form, is_required: e.target.value === "1" })}><option value="1">Yes</option><option value="0">No</option></Select></Field>

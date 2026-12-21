@@ -20,6 +20,30 @@ interface ApiState<T> {
 }
 
 const responseCache = new Map<string, unknown>();
+// Requests that are still in flight, keyed by URL. Two components that mount
+// with the same endpoint (for example the sidebar and the activity page, or a
+// React Strict Mode double mount) share one network request instead of
+// firing duplicates.
+const inFlightRequests = new Map<string, Promise<unknown>>();
+
+function sharedRequest<T>(url: string, signal: AbortSignal): Promise<T> {
+  const existing = inFlightRequests.get(url);
+  if (existing) return existing as Promise<T>;
+
+  const promise = apiRequest(url, { signal }).then((result) => {
+    responseCache.set(url, result);
+    return result;
+  });
+
+  inFlightRequests.set(url, promise);
+  promise
+    .finally(() => {
+      if (inFlightRequests.get(url) === promise) inFlightRequests.delete(url);
+    })
+    .catch(() => undefined);
+
+  return promise as Promise<T>;
+}
 
 export function clearApiCache(): void {
   responseCache.clear();
@@ -103,7 +127,7 @@ export function useApi<T>(
     setError("");
 
     try {
-      const result = await apiRequest(requestUrl, { signal: requestController.signal }) as T;
+      const result = await sharedRequest(requestUrl, requestController.signal) as T;
       responseCache.set(requestUrl, result);
 
       if (mounted.current && currentRequest === requestId.current) {

@@ -19,6 +19,7 @@ interface AuthState {
   user: AuthUser | null;
   loading: boolean;
   refresh: (signal?: AbortSignal) => Promise<AuthUser | null>;
+  updateUser: (next: AuthUser) => void;
   can: (permission: string) => boolean;
   logout: () => Promise<void>;
 }
@@ -167,14 +168,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [user, redirectToLogin]);
 
+  const updateUser = useCallback((next: AuthUser) => {
+    authRequestId.current += 1;
+    setUser(next);
+    setLoading(false);
+  }, []);
+
   const can = useCallback(
     (permission: string) => Boolean(user?.permissions.includes(permission)),
     [user]
   );
 
   const value = useMemo(
-    () => ({ user, loading, refresh, can, logout }),
-    [user, loading, refresh, can, logout]
+    () => ({ user, loading, refresh, updateUser, can, logout }),
+    [user, loading, refresh, updateUser, can, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

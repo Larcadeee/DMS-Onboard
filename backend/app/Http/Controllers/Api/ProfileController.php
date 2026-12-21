@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Notification;
 use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Http\Request;
@@ -75,7 +76,7 @@ class ProfileController extends Controller
 
         return response()->json([
             'message' => 'Profile updated successfully.',
-            'user' => $this->present($user->fresh()),
+            'user' => $this->present($user->fresh()->load('role.permissions', 'trainee')),
         ]);
     }
 
@@ -243,6 +244,7 @@ class ProfileController extends Controller
             'is_active' => $user->is_active,
             'account_status' => $user->account_status,
             'last_login_at' => $user->last_login_at,
+            'unread_notifications' => Notification::where('user_id', $user->id)->whereNull('read_at')->count(),
         ];
     }
 }

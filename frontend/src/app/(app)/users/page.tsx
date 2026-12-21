@@ -463,6 +463,7 @@ export default function UsersPage() {
               },
             ]}
             emptyTitle="No user accounts"
+            emptyIcon="users"
             emptyDescription="Try adjusting the filters or create a new account."
           />
 

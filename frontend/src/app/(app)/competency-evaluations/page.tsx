@@ -161,6 +161,7 @@ export default function CompetencyEvaluationsPage() {
               },
             ]}
             emptyTitle="No competency evaluations"
+            emptyIcon="award"
           />
 
           <div className="mt-4 border-t pt-3">

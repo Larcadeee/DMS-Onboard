@@ -28,8 +28,7 @@ export default function Header({
   // Auth user resolves asynchronously — sync the badge when identity loads.
   useEffect(() => {
     if (user) setUnreadCount(user.unread_notifications ?? 0);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
+  }, [user]);
 
   const handleLogout = async () => {
     setShowUserMenu(false);
@@ -108,15 +107,15 @@ export default function Header({
               <button
                 type="button"
                 className="flex w-full items-center gap-2 px-3 py-2 text-sm text-ink hover:bg-canvas"
-                onClick={() => router.push("/profile")}
+                onClick={() => { setShowUserMenu(false); router.push("/profile"); }}
               >
-                <Icon name="user" className="h-4 w-4" />
+                <Icon name="profile" className="h-4 w-4" />
                 Profile
               </button>
               <button
                 type="button"
                 className="flex w-full items-center gap-2 px-3 py-2 text-sm text-ink hover:bg-canvas"
-                onClick={() => router.push("/change-password")}
+                onClick={() => { setShowUserMenu(false); router.push("/change-password"); }}
               >
                 <Icon name="lock" className="h-4 w-4" />
                 Change Password

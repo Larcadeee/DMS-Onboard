@@ -12,6 +12,7 @@ import {
   Button,
   Card,
   Field,
+  Icon,
   Input,
   Modal,
   PageHeader,
@@ -38,6 +39,8 @@ interface TraineeRow {
   progress: number;
   employment_status?: string;
   start_date?: string;
+  admission_id?: number | null;
+  admission_status?: string | null;
 }
 
 const emptyForm: Record<string, string> = {
@@ -65,7 +68,8 @@ const emptyForm: Record<string, string> = {
 };
 
 export default function TraineesPage() {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
+  const isAdmin = user?.role?.slug === "admin_section_head";
   const toast = useToast();
   const [search, setSearch] = useState("");
   const [programId, setProgramId] = useState("");
@@ -80,6 +84,18 @@ export default function TraineesPage() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
   const [archiving, setArchiving] = useState<TraineeRow | null>(null);
+  const [admitting, setAdmitting] = useState<TraineeRow | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [admissionSaving, setAdmissionSaving] = useState(false);
+  const [admissionError, setAdmissionError] = useState("");
+  const [admissionForm, setAdmissionForm] = useState({
+    programme_id: "",
+    admission_date: new Date().toISOString().split("T")[0],
+    assigned_trainer_id: "",
+    assigned_supervisor_id: "",
+    remarks: "",
+  });
 
   const list = useApi<Paginated<TraineeRow>>(
     `/api/v1/trainees${query({ search: debounced, program_id: programId, status, trainer_id: trainerId, page })}`
@@ -87,6 +103,7 @@ export default function TraineesPage() {
   const summary = useApi<Record<string, number>>("/api/v1/trainees/summary");
   const programs = useApi<Paginated<{ id: number; name: string }>>("/api/v1/programmes?per_page=100");
   const staff = useApi<Array<{ id: number; name: string }>>("/api/v1/lookups/users");
+  const supervisors = useApi<Array<{ id: number; name: string }>>("/api/v1/lookups/users?role=training_supervisor");
 
   function openCreate() {
     setEditing(null);
@@ -140,6 +157,69 @@ export default function TraineesPage() {
     }
   }
 
+  function openAdmit(row: TraineeRow) {
+    setAdmitting(row);
+    setConfirmReset(false);
+    setAdmissionError("");
+    setAdmissionForm({
+      programme_id: row.program_id ? String(row.program_id) : "",
+      admission_date: new Date().toISOString().split("T")[0],
+      assigned_trainer_id: "",
+      assigned_supervisor_id: "",
+      remarks: "",
+    });
+  }
+
+  async function confirmAdmission() {
+    if (!admitting) return;
+
+    if (!admissionForm.programme_id) {
+      setAdmissionError("Select the onboarding programme for this trainee.");
+      return;
+    }
+
+    setAdmissionSaving(true);
+    setAdmissionError("");
+
+    try {
+      await api.post("/api/v1/admissions", {
+        trainee_id: admitting.id,
+        programme_id: Number(admissionForm.programme_id),
+        admission_date: admissionForm.admission_date,
+        assigned_trainer_id: admissionForm.assigned_trainer_id || null,
+        assigned_supervisor_id: admissionForm.assigned_supervisor_id || null,
+        remarks: admissionForm.remarks || null,
+      });
+      toast.notify("Trainee admitted. The onboarding programme is now active.");
+      setAdmitting(null);
+      await list.refetch();
+      await summary.refetch();
+    } catch (err) {
+      setAdmissionError(err instanceof Error ? err.message : "Unable to admit trainee.");
+    } finally {
+      setAdmissionSaving(false);
+    }
+  }
+
+  async function resetAdmissionStatus() {
+    if (!admitting?.admission_id) return;
+
+    setResetting(true);
+
+    try {
+      await api.post(`/api/v1/admissions/${admitting.admission_id}/reset`, {});
+      toast.notify("Admission changed back to Submitted.");
+      setConfirmReset(false);
+      setAdmitting(null);
+      await list.refetch();
+      await summary.refetch();
+    } catch (err) {
+      toast.notify(err instanceof Error ? err.message : "Unable to change the admission status.", "error");
+    } finally {
+      setResetting(false);
+    }
+  }
+
   function update(name: string, value: string) {
     setForm((current) => ({ ...current, [name]: value }));
   }
@@ -171,7 +251,7 @@ export default function TraineesPage() {
             </Select>
             <Select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className="w-40">
               <option value="">All statuses</option>
-              {["active", "completed", "on_hold", "registered", "archived"].map((value) => (
+              {["active", "admitted", "completed", "on_hold", "registered", "archived"].map((value) => (
                 <option key={value} value={value}>{titleCase(value)}</option>
               ))}
             </Select>
@@ -207,8 +287,24 @@ export default function TraineesPage() {
               { key: "current_phase", label: "Phase", render: (row) => row.current_phase ?? "—" },
               { key: "progress", label: "Progress", className: "min-w-36", render: (row) => <ProgressBar value={Number(row.progress)} /> },
               { key: "status", label: "Status", render: (row) => <Badge status={row.status}>{titleCase(row.status)}</Badge> },
+              {
+                key: "actions",
+                label: "Actions",
+                render: (row) => can("trainees.create") ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => openAdmit(row)}
+                    title={row.admission_status === "admitted" ? "View admission details" : "Review this trainee and admit them to a programme"}
+                  >
+                    <Icon name={row.admission_status === "admitted" ? "check" : "approve"} className="h-4 w-4" />
+                    {row.admission_status === "admitted" ? "Admitted" : "Admit Trainee"}
+                  </Button>
+                ) : null,
+              },
             ]}
             emptyTitle="No trainees found"
+            emptyIcon="trainees"
             emptyDescription="Register a new trainee to begin onboarding."
             emptyAction={can("trainees.create") ? <Button size="sm" onClick={openCreate}>Add New Trainee</Button> : undefined}
           />
@@ -264,7 +360,7 @@ export default function TraineesPage() {
               </Field>
               <Field label="Trainee Status">
                 <Select value={form.trainee_status} onChange={(e) => update("trainee_status", e.target.value)}>
-                  {["registered", "active", "on_hold", "completed", "archived"].map((value) => <option key={value} value={value}>{titleCase(value)}</option>)}
+                  {["registered", "admitted", "active", "on_hold", "completed", "archived"].map((value) => <option key={value} value={value}>{titleCase(value)}</option>)}
                 </Select>
               </Field>
               <Field label="Date Assigned / Training Start"><Input type="date" value={form.training_start_date} onChange={(e) => update("training_start_date", e.target.value)} /></Field>
@@ -289,7 +385,7 @@ export default function TraineesPage() {
               <Field label="Assigned Supervisor">
                 <Select value={form.supervisor_id} onChange={(e) => update("supervisor_id", e.target.value)}>
                   <option value="">Unassigned</option>
-                  {staff.data?.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}
+                  {supervisors.data?.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}
                 </Select>
               </Field>
               <Field label="Remarks"><Input value={form.remarks} onChange={(e) => update("remarks", e.target.value)} /></Field>
@@ -308,6 +404,152 @@ export default function TraineesPage() {
             </section>
           )}
         </form>
+      </Modal>
+
+      <Modal open={Boolean(admitting)} title="Admit Trainee" onClose={() => setAdmitting(null)} wide
+        footer={
+          admitting?.admission_status === "admitted" ? (
+            <>
+              <Button variant="secondary" type="button" onClick={() => setAdmitting(null)}>Close</Button>
+              {isAdmin && (
+                <Button variant="danger" type="button" onClick={() => setConfirmReset(true)}>
+                  Change to Submitted
+                </Button>
+              )}
+            </>
+          ) : (
+            <>
+              <Button variant="secondary" type="button" onClick={() => setAdmitting(null)}>Cancel</Button>
+              <Button type="button" onClick={confirmAdmission} loading={admissionSaving} disabled={admissionSaving}>
+                {admissionSaving ? "Admitting trainee" : "Approve & Admit"}
+              </Button>
+            </>
+          )
+        }
+      >
+        {admitting && (
+          <div className="space-y-5">
+            <section className="rounded-lg border border-line bg-surface-low p-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">Trainee Review</p>
+                  <p className="mt-1 font-display text-lg font-semibold text-ink">{admitting.name}</p>
+                  <p className="text-xs text-muted">{admitting.trainee_number} · {admitting.email ?? "No email on record"}</p>
+                </div>
+                <Badge status={admitting.status}>{titleCase(admitting.status)}</Badge>
+              </div>
+              <dl className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
+                <div className="flex justify-between gap-3 rounded-md bg-surface px-3 py-2">
+                  <dt className="text-muted">Current programme</dt>
+                  <dd className="font-medium text-ink">{admitting.program ?? "Not assigned"}</dd>
+                </div>
+                <div className="flex justify-between gap-3 rounded-md bg-surface px-3 py-2">
+                  <dt className="text-muted">Trainer</dt>
+                  <dd className="font-medium text-ink">{admitting.trainer ?? "Unassigned"}</dd>
+                </div>
+                <div className="flex justify-between gap-3 rounded-md bg-surface px-3 py-2">
+                  <dt className="text-muted">Current phase</dt>
+                  <dd className="font-medium text-ink">{admitting.current_phase ?? "Not started"}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-3 rounded-md bg-surface px-3 py-2">
+                  <dt className="text-muted">Progress</dt>
+                  <dd className="flex items-center gap-2 font-medium text-ink">
+                    <ProgressBar value={Number(admitting.progress)} />
+                    {Math.round(Number(admitting.progress))}%
+                  </dd>
+                </div>
+              </dl>
+            </section>
+
+            {admissionError && (
+              <p role="alert" className="rounded-md border border-danger-border bg-danger-soft px-3.5 py-2.5 text-xs leading-5 text-danger">
+                {admissionError}
+              </p>
+            )}
+
+            {admitting.admission_status === "admitted" ? (
+              <p className="rounded-md border border-success-border bg-success-soft px-3.5 py-2.5 text-xs leading-5 text-success">
+                This trainee is already <strong>Admitted</strong> to {admitting.program ?? "their onboarding programme"}.
+                {isAdmin ? " You can change the admission back to Submitted if it needs to be reviewed again." : ""}
+              </p>
+            ) : (
+              <>
+            <section className="grid gap-4 sm:grid-cols-2">
+              <Field label="Onboarding Programme" required className="sm:col-span-2">
+                <Select
+                  required
+                  value={admissionForm.programme_id}
+                  onChange={(event) => setAdmissionForm({ ...admissionForm, programme_id: event.target.value })}
+                >
+                  <option value="">Select programme...</option>
+                  {(programs.data?.data ?? []).map((program) => (
+                    <option key={program.id} value={program.id}>{program.name}</option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Admission Date" required>
+                <Input
+                  type="date"
+                  required
+                  value={admissionForm.admission_date}
+                  onChange={(event) => setAdmissionForm({ ...admissionForm, admission_date: event.target.value })}
+                />
+              </Field>
+              <Field label="Assigned Trainer">
+                <Select
+                  value={admissionForm.assigned_trainer_id}
+                  onChange={(event) => setAdmissionForm({ ...admissionForm, assigned_trainer_id: event.target.value })}
+                >
+                  <option value="">Unassigned</option>
+                  {(staff.data ?? []).map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}
+                </Select>
+              </Field>
+              <Field label="Assigned Supervisor">
+                <Select
+                  value={admissionForm.assigned_supervisor_id}
+                  onChange={(event) => setAdmissionForm({ ...admissionForm, assigned_supervisor_id: event.target.value })}
+                >
+                  <option value="">Unassigned</option>
+                  {supervisors.data?.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}
+                </Select>
+              </Field>
+              <Field label="Remarks" className="sm:col-span-2">
+                <Input
+                  value={admissionForm.remarks}
+                  onChange={(event) => setAdmissionForm({ ...admissionForm, remarks: event.target.value })}
+                  placeholder="Optional notes for the admission record"
+                />
+              </Field>
+            </section>
+
+            <p className="rounded-md border border-brand/20 bg-brand-soft px-3.5 py-2.5 text-xs leading-5 text-brand-dark">
+              Approving this admission records you as the approving supervisor, sets the trainee to
+              <strong> Admitted</strong>, and activates the programme workflow so the trainee can begin their phases,
+              modules and activities.
+            </p>
+              </>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={confirmReset}
+        title="Change admission to Submitted?"
+        onClose={() => setConfirmReset(false)}
+        footer={
+          <>
+            <Button variant="secondary" type="button" onClick={() => setConfirmReset(false)}>Cancel</Button>
+            <Button variant="danger" type="button" onClick={resetAdmissionStatus} loading={resetting}>
+              Confirm change
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-ink-soft">
+          This reopens <strong>{admitting?.name}</strong>&apos;s admission for review and suspends the active onboarding
+          enrolment until it is approved again. Existing progress records are kept.
+        </p>
       </Modal>
 
       <Modal open={Boolean(archiving)} title="Archive trainee" onClose={() => setArchiving(null)}

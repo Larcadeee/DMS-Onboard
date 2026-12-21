@@ -68,7 +68,7 @@ export default function NotificationsPage() {
           {loading && <LoadingSkeleton rows={5} />}
           {error && <ErrorState message={error} onRetry={refetch} />}
           {data && data.notifications.data.length === 0 && (
-            <EmptyState title="No notifications" description="You will be notified here when there is onboarding activity for you." />
+            <EmptyState icon="notifications" title="No notifications" description="You will be notified here when there is onboarding activity for you." />
           )}
 
           <ul className="divide-y divide-line">

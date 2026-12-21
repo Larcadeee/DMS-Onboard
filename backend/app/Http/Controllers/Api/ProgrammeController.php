@@ -20,6 +20,7 @@ use App\Models\Assessment;
 use App\Models\ModuleCompetency;
 use App\Services\AuditLogger;
 use App\Services\ProgressCalculator;
+use App\Services\StaffNotifier;
 use App\Services\TraineeProfileService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -432,16 +433,20 @@ class ProgrammeController extends Controller
                     'admission_date' => $data['admission_date'],
                     'status' => 'admitted',
                     'admitted_at' => now(),
-                    'remarks' => $data['remarks'],
+                    'remarks' => $data['remarks'] ?? null,
                 ]
             );
 
             $this->openEnrollment(
                 $admission,
                 \Carbon\Carbon::parse($data['admission_date'])->startOfDay(),
-                $data['assigned_trainer_id'] ? (int) $data['assigned_trainer_id'] : null,
-                $data['assigned_supervisor_id'] ? (int) $data['assigned_supervisor_id'] : null,
+                ! empty($data['assigned_trainer_id']) ? (int) $data['assigned_trainer_id'] : null,
+                ! empty($data['assigned_supervisor_id']) ? (int) $data['assigned_supervisor_id'] : null,
             );
+
+            // The supervisor's admission is the approval: the trainee moves to
+            // the Admitted status and the programme workflow becomes active.
+            $trainee->update(['trainee_status' => 'admitted']);
 
             $audit->record($request, 'trainee.admitted', 'TraineeAdmission', $admission->id, 'Trainee admitted to programme.');
 
@@ -494,6 +499,7 @@ class ProgrammeController extends Controller
                     'admission_date' => now()->toDateString(),
                 ]);
                 $audit->record($request, 'admission.reapplied', 'TraineeAdmission', $existing->id, 'Trainee re-applied to programme.');
+                $this->notifyAdmissionStaff($trainee, $programme, 'reapplied');
                 return response()->json(['message' => 'Application resubmitted for review.', 'admission' => $existing]);
             }
 
@@ -513,6 +519,7 @@ class ProgrammeController extends Controller
         ]);
 
         $audit->record($request, 'admission.applied', 'TraineeAdmission', $admission->id, 'Trainee applied to programme.');
+        $this->notifyAdmissionStaff($trainee, $programme, 'applied');
 
         return response()->json([
             'message' => 'Application submitted for review.',
@@ -548,15 +555,23 @@ class ProgrammeController extends Controller
                     : now()->startOfDay()
             );
 
+            $admission->trainee?->update(['trainee_status' => 'admitted']);
+
             $audit->record($request, 'admission.approved', 'TraineeAdmission', $admission->id, 'Trainee admission approved.');
         });
+
+        $this->notifyTraineeAdmission(
+            $admission->fresh()->load('programme', 'trainee.user'),
+            'Application approved',
+            "Your application for {$admission->programme?->name} has been approved. You can now start your onboarding.",
+            '/trainee/onboarding'
+        );
 
         return response()->json([
             'message' => 'Application approved.',
             'admission' => $admission->fresh()->load('enrollment'),
         ]);
     }
-
     public function rejectAdmission(Request $request, TraineeAdmission $admission, AuditLogger $audit)
     {
         if ($admission->status !== 'pending') {
@@ -570,10 +585,78 @@ class ProgrammeController extends Controller
 
         $audit->record($request, 'admission.rejected', 'TraineeAdmission', $admission->id, 'Trainee admission rejected.');
 
+        $this->notifyTraineeAdmission(
+            $admission->fresh()->load('programme', 'trainee.user'),
+            'Application rejected',
+            "Your application for {$admission->programme?->name} was not approved. You can review the remarks and apply again.",
+            '/programmes'
+        );
+
         return response()->json([
             'message' => 'Application rejected.',
             'admission' => $admission->fresh(),
         ]);
+    }
+
+    /**
+     * Reopen a processed admission (Admitted -> Submitted/Pending).
+     * Restricted to Administrators; the active enrolment is suspended until
+     * the admission is approved again.
+     */
+    public function resetAdmission(Request $request, TraineeAdmission $admission, AuditLogger $audit)
+    {
+        abort_unless(
+            $request->user()->role?->slug === 'admin_section_head',
+            403,
+            'Only administrators can change an admission back to submitted.'
+        );
+
+        if ($admission->status !== 'admitted') {
+            return response()->json(['message' => 'Only admitted applications can be changed back to submitted.'], 422);
+        }
+
+        DB::transaction(function () use ($admission, $request, $audit) {
+            $admission->update([
+                'status' => 'pending',
+                'admitted_by' => null,
+                'admitted_at' => null,
+            ]);
+
+            $admission->trainee?->update(['trainee_status' => 'registered']);
+            $admission->enrollment?->update(['status' => 'suspended']);
+
+            $audit->record($request, 'admission.reopened', 'TraineeAdmission', $admission->id, 'Admission changed back to submitted.');
+        });
+
+        return response()->json([
+            'message' => 'Admission changed back to submitted.',
+            'admission' => $admission->fresh()->load('enrollment'),
+        ]);
+    }
+
+    /**
+     * Alert every active Supervisor and Administrator that a trainee is
+     * awaiting admission review, with a direct link to the admission record.
+     */
+    private function notifyAdmissionStaff(Trainee $trainee, Programme $programme, string $action): void
+    {
+        $trainee->loadMissing('user');
+        $name = trim(($trainee->first_name ?? '') . ' ' . ($trainee->last_name ?? ''))
+            ?: ($trainee->user?->name ?? 'A trainee');
+        $verb = $action === 'reapplied' ? 'resubmitted' : 'submitted';
+
+        app(StaffNotifier::class)->notifyStaff(
+            $action === 'reapplied' ? 'Onboarding application resubmitted' : 'New onboarding application',
+            "{$name} ({$trainee->trainee_number}) {$verb} an application for {$programme->name} and is awaiting admission review.",
+            "/programmes?programme={$programme->id}&tab=admissions",
+            'admission'
+        );
+    }
+
+    /** Notify the applicant when their admission is approved or rejected. */
+    private function notifyTraineeAdmission(TraineeAdmission $admission, string $title, string $message, string $link): void
+    {
+        app(StaffNotifier::class)->notifyUser($admission->trainee?->user_id, $title, $message, $link, 'admission');
     }
 
     /**
@@ -587,10 +670,18 @@ class ProgrammeController extends Controller
         ?int $assignedSupervisorId = null
     ): TraineeEnrollment {
         $existing = TraineeEnrollment::where('admission_id', $admission->id)
-            ->whereIn('status', ['enrolled', 'ongoing', 'pending_review', 'completed'])
+            ->whereIn('status', ['enrolled', 'ongoing', 'pending_review', 'completed', 'suspended'])
             ->first();
 
         if ($existing) {
+            // Re-approval after an administrator reopened the admission.
+            if ($existing->status === 'suspended') {
+                $existing->update([
+                    'status' => 'ongoing',
+                    'started_at' => $existing->started_at ?? $startDate ?? now()->startOfDay(),
+                ]);
+            }
+
             return $existing;
         }
 
@@ -807,6 +898,13 @@ class ProgrammeController extends Controller
             $enrollment->unsetRelation('activityProgress');
             $enrollment->load('activityProgress');
             $this->advancePhase($enrollment, $activity->phase_id);
+
+            app(StaffNotifier::class)->notifyStaff(
+                'Training activity completed',
+                "{$request->user()->displayName()} completed activity {$activity->code} – {$activity->title} on " . now()->format('M j, Y') . ".",
+                '/monitor',
+                'training'
+            );
         }
 
         $audit->record(
@@ -885,7 +983,20 @@ class ProgrammeController extends Controller
             ->latest()
             ->first();
 
-        abort_unless($enrollment, 404, 'No active enrolment found.');
+        // A trainee without an active enrolment still has a valid (empty)
+        // navigation state; the sidebar should render instead of receiving a
+        // 404 from this endpoint.
+        if (! $enrollment) {
+            return response()->json([
+                'day' => 0,
+                'days_total' => 0,
+                'current_activity_id' => null,
+                'journal_due' => false,
+                'assessments_pending' => 0,
+                'cohort' => null,
+                'has_enrollment' => false,
+            ]);
+        }
 
         $modules = $this->getScheduledActivities($enrollment);
         $assignments = $enrollment->activityProgress->keyBy('activity_id');
@@ -1281,6 +1392,7 @@ class ProgrammeController extends Controller
                     'mime_type' => $material->mime_type,
                     'document_type' => $material->document_type,
                     'external_url' => $material->external_url,
+                    'has_file' => (bool) $material->file_path,
                 ])->values()->all(),
                 'competencies' => $activity->competencies->map(fn ($competency) => [
                     'id' => $competency->id,
@@ -1377,6 +1489,13 @@ class ProgrammeController extends Controller
             $enrollment->unsetRelation('activityProgress');
             $enrollment->load('activityProgress');
             $this->advancePhase($enrollment, $activity->phase_id);
+
+            app(StaffNotifier::class)->notifyStaff(
+                'Training activity completed',
+                "{$request->user()->displayName()} completed activity {$activity->code} – {$activity->title} on " . now()->format('M j, Y') . ".",
+                '/monitor',
+                'training'
+            );
         }
 
         $audit->record(
@@ -1502,11 +1621,16 @@ class ProgrammeController extends Controller
         $trainee = $this->traineeFor($request);
 
         // Find admitted trainee with no active enrollment
-        $admission = TraineeAdmission::where('trainee_id', $trainee->id)
+        $admissionQuery = TraineeAdmission::where('trainee_id', $trainee->id)
             ->where('status', 'admitted')
             ->with('programme.phases.activities.schedules')
-            ->latest()
-            ->first();
+            ->latest();
+
+        if ($request->filled('programme_id')) {
+            $admissionQuery->where('programme_id', $request->integer('programme_id'));
+        }
+
+        $admission = $admissionQuery->first();
 
         abort_unless($admission, 404, 'No admission found. Please contact your supervisor.');
 
@@ -1948,11 +2072,18 @@ class ProgrammeController extends Controller
 
     public function storeActivityMaterial(Request $request, ProgrammeActivity $activity, AuditLogger $audit)
     {
+        if (isset($_FILES['file']) && is_array($_FILES['file']) && in_array($_FILES['file']['error'] ?? UPLOAD_ERR_OK, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) {
+            $limit = ini_get('upload_max_filesize') ?: 'server limit';
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'file' => ["The file exceeds the server upload limit ({$limit}). Please upload a smaller file or increase PHP's upload_max_filesize."],
+            ]);
+        }
+
         $data = $request->validate([
             'title' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string'],
             'document_type' => ['required', 'in:pdf,doc,docx,ppt,pptx,xls,xlsx,url,guide'],
-            'file' => $request->input('document_type') === 'url' ? ['nullable'] : ['required', 'file', 'max:20480'],
+            'file' => $request->input('document_type') === 'url' ? ['nullable'] : ['required', 'file', 'max:20480', 'mimes:pdf,doc,docx,ppt,pptx,xls,xlsx,png,jpg,jpeg,webp,mp4,txt'],
             'external_url' => $request->input('document_type') === 'url' ? ['required', 'url', 'max:500'] : ['nullable', 'url', 'max:500'],
         ]);
 
@@ -1961,10 +2092,13 @@ class ProgrammeController extends Controller
             if ($request->hasFile('file')) {
                 $file = $request->file('file');
                 $path = $file->store("programme-materials/{$activity->programme_id}/activities/{$activity->id}", 'local');
+                if ($path === false) {
+                    throw new \RuntimeException('Failed to store the uploaded file.');
+                }
                 $fileData = [
                     'file_path' => $path,
                     'original_filename' => $file->getClientOriginalName(),
-                    'mime_type' => $file->getClientMimeType(),
+                    'mime_type' => $file->getClientMimeType() ?: $file->getMimeType(),
                     'file_size' => $file->getSize(),
                 ];
             }
@@ -1974,7 +2108,7 @@ class ProgrammeController extends Controller
                 'programme_phase_id' => $activity->phase_id,
                 'programme_activity_id' => $activity->id,
                 'title' => $data['title'],
-                'description' => $data['description'],
+                'description' => $data['description'] ?? null,
                 'document_type' => $data['document_type'],
                 'status' => 'published',
                 'external_url' => $data['external_url'] ?? null,

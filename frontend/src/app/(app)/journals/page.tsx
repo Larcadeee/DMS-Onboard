@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { api } from "@/lib/api/client";
+import { api, downloadFile } from "@/lib/api/client";
 import { useApi } from "@/lib/hooks";
 import { useToast } from "@/components/ui/Toast";
 import { formatDate, formatDateTime, titleCase } from "@/lib/format";
@@ -11,6 +11,8 @@ import {
   Card,
   EmptyState,
   ErrorState,
+  Icon,
+  IconButton,
   Modal,
   PageHeader,
   PageLoading,
@@ -26,6 +28,13 @@ interface TraineeRef {
   last_name?: string | null;
   trainee_number?: string | null;
   user?: { id: number; name: string } | null;
+}
+
+interface JournalAttachment {
+  id: number;
+  original_filename: string;
+  mime_type?: string | null;
+  file_size?: number | null;
 }
 
 interface Journal {
@@ -50,6 +59,7 @@ interface Journal {
     trainer?: { id: number; name: string } | null;
   } | null;
   reviewer?: { id: number; name: string } | null;
+  attachments?: JournalAttachment[];
 }
 
 interface JournalsResponse {
@@ -210,7 +220,7 @@ export default function JournalsReviewPage() {
           }
         >
           {filtered.length === 0 ? (
-            <EmptyState
+            <EmptyState icon="journal"
               title="No journals in this view"
               description="Adjust the filters or check back when trainees submit new entries."
             />
@@ -311,6 +321,48 @@ export default function JournalsReviewPage() {
                 </div>
               ))}
             </dl>
+
+            {(active.attachments?.length ?? 0) > 0 && (
+              <div className="rounded-md border border-line bg-surface-low p-3">
+                <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">Attachments</p>
+                <ul className="mt-2 space-y-1.5">
+                  {active.attachments!.map((attachment) => {
+                    const isInline = (attachment.mime_type ?? "").toLowerCase().includes("pdf")
+                      || (attachment.mime_type ?? "").toLowerCase().startsWith("image/");
+                    return (
+                      <li key={attachment.id} className="flex items-center justify-between gap-2 rounded border border-line bg-surface px-2.5 py-1.5 text-xs">
+                        <span className="truncate font-medium text-ink">
+                          {attachment.original_filename}
+                          {attachment.file_size ? (
+                            <span className="ml-1 font-normal text-muted">({Math.max(1, Math.round(attachment.file_size / 1024))} KB)</span>
+                          ) : null}
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {isInline && (
+                            <a
+                              href={`/api/v1/daily-journals/attachments/${attachment.id}/view`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-canvas hover:text-ink"
+                              title="View attachment"
+                              aria-label={`View ${attachment.original_filename}`}
+                            >
+                              <Icon name="view" className="h-3.5 w-3.5" />
+                            </a>
+                          )}
+                          <IconButton
+                            label={`Download ${attachment.original_filename}`}
+                            onClick={() => void downloadFile(`/api/v1/daily-journals/attachments/${attachment.id}/download`, attachment.original_filename)}
+                          >
+                            <Icon name="download" className="h-3.5 w-3.5" />
+                          </IconButton>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
 
             {active.status === "submitted" ? (
               <label className="block">

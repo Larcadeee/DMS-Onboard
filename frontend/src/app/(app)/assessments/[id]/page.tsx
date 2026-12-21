@@ -1,14 +1,24 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/lib/api/client";
 import { useApi } from "@/lib/hooks";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/components/ui/Toast";
-import { titleCase } from "@/lib/format";
-import { ActionMenu, Badge, Button, Card, DetailRow, ErrorState, Field, Icon, IconButton, Input, LoadingSkeleton, Modal, PageHeader, Select, Textarea, buttonClassName } from "@/components/ui/Primitives";
+import { titleCase } from "@/lib/format";import { ActionMenu, Badge, Button, Card, DetailRow, ErrorState, Field, Icon, IconButton, Input, LoadingSkeleton, Modal, PageHeader, Select, Textarea, buttonClassName } from "@/components/ui/Primitives";
+
+const PdfViewer = dynamic(() => import("@/components/ui/PdfViewer"), { ssr: false });
+
+interface MaterialRow {
+  id: number;
+  title: string;
+  mime_type?: string | null;
+  file_path?: string | null;
+  status: string;
+}
 
 interface Question {
   id: number;
@@ -29,11 +39,13 @@ interface AssessmentDetail {
     passing_score: string;
     attempts_allowed: number;
     time_limit_minutes?: number;
+    available_from?: string | null;
+    available_to?: string | null;
     is_published: boolean;
     release_results: boolean;
     attempts_count?: number;
     questions: Question[];
-    training_module?: { title: string; curriculum_phase?: { curriculum_version?: { program?: { name: string } } } };
+    training_module?: { id: number; title: string; curriculum_phase?: { curriculum_version?: { program?: { name: string } } } };
     evaluator?: { name: string };
   };
 }
@@ -49,8 +61,15 @@ export default function AssessmentDetailPage() {
   const [form, setForm] = useState({ question_text: "", question_type: "multiple_choice", points: "1", options: "", correct_answer: "" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [viewingPdf, setViewingPdf] = useState<MaterialRow | null>(null);
 
   const assessment = detail.data?.assessment;
+  const materials = useApi<{ data: MaterialRow[] }>(
+    assessment?.training_module?.id
+      ? `/api/v1/materials?module_id=${assessment.training_module.id}&status=published`
+      : null
+  );
+  const optionLines = form.options.split("\n").map((line) => line.trim()).filter(Boolean);
 
   function correctAnswerValue(question: Question): string {
     const answer = question.correct_answer;
@@ -82,6 +101,19 @@ export default function AssessmentDetailPage() {
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
+    if (form.question_type === "multiple_choice") {
+      if (optionLines.length < 2) {
+        setError("Add at least two answer options.");
+        return;
+      }
+
+      if (!optionLines.includes(form.correct_answer)) {
+        setError("Select the correct answer from the answer options.");
+        return;
+      }
+    }
+
     setSaving(true);
     setError("");
 
@@ -196,6 +228,10 @@ export default function AssessmentDetailPage() {
                   <DetailRow label="Scores" value={`Passing ${assessment.passing_score} of ${assessment.total_points}`} />
                   <DetailRow label="Attempts allowed" value={assessment.attempts_allowed} />
                   <DetailRow label="Time limit" value={assessment.time_limit_minutes ? `${assessment.time_limit_minutes} minutes` : "None"} />
+                  <DetailRow
+                    label="Availability"
+                    value={`${assessment.available_from ? new Date(assessment.available_from).toLocaleString("en-PH") : "Open immediately"} – ${assessment.available_to ? new Date(assessment.available_to).toLocaleString("en-PH") : "no end date"}`}
+                  />
                   <DetailRow label="Evaluator" value={assessment.evaluator?.name ?? "Unassigned"} />
                   <DetailRow label="Status" value={<div className="flex gap-2"><Badge status={assessment.is_published ? "published" : "draft"}>{assessment.is_published ? "Published" : "Draft"}</Badge><Badge status={assessment.release_results ? "released" : "pending"}>{assessment.release_results ? "Results released" : "Results unreleased"}</Badge></div>} />
                   <DetailRow label="Instructions" value={assessment.instructions ?? "—"} />
@@ -211,6 +247,33 @@ export default function AssessmentDetailPage() {
                 </div>
               </Card>
             </div>
+
+            <Card title="Learning Materials" description="PDF references uploaded for this module. Open one while writing your questions.">
+              {materials.loading && <LoadingSkeleton rows={2} />}
+              {materials.error && <ErrorState message={materials.error} onRetry={materials.refetch} />}
+              {materials.data && materials.data.data.length === 0 && (
+                <p className="text-sm text-muted">No learning materials are linked to this module yet.</p>
+              )}
+              <ul className="divide-y divide-line">
+                {(materials.data?.data ?? []).map((material) => {
+                  const isPdf = Boolean(material.file_path) && (String(material.mime_type ?? "").includes("pdf") || String(material.file_path ?? "").toLowerCase().endsWith(".pdf"));
+
+                  return (
+                    <li key={material.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-ink">{material.title}</p>
+                        <p className="text-xs text-faint">{isPdf ? "PDF document" : "Reference document"} · {titleCase(material.status)}</p>
+                      </div>
+                      {isPdf && (
+                        <IconButton label={`View ${material.title}`} variant="secondary" onClick={() => setViewingPdf(material)}>
+                          <Icon name="view" className="h-4 w-4" />
+                        </IconButton>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </Card>
 
             <Card title="Question Bank" description="Written examination questions and scoring">
               <div className="space-y-3">
@@ -268,11 +331,30 @@ export default function AssessmentDetailPage() {
               <Textarea rows={4} value={form.options} onChange={(e) => setForm({ ...form, options: e.target.value })} />
             </Field>
           )}
-          <Field label="Correct Answer" hint="Used for automatic scoring of objective questions." className="sm:col-span-2">
-            <Input value={form.correct_answer} onChange={(e) => setForm({ ...form, correct_answer: e.target.value })} />
-          </Field>
+          {form.question_type === "multiple_choice" ? (
+            <Field label="Correct Answer" hint="Designate one of the answer options above." className="sm:col-span-2">
+              <Select value={form.correct_answer} onChange={(e) => setForm({ ...form, correct_answer: e.target.value })}>
+                <option value="">Select the correct option...</option>
+                {optionLines.map((option, index) => (
+                  <option key={`${index}-${option}`} value={option}>{option}</option>
+                ))}
+              </Select>
+            </Field>
+          ) : (
+            <Field label="Correct Answer" hint="Used for automatic scoring of objective questions." className="sm:col-span-2">
+              <Input value={form.correct_answer} onChange={(e) => setForm({ ...form, correct_answer: e.target.value })} />
+            </Field>
+          )}
         </form>
       </Modal>
+
+      {viewingPdf && (
+        <PdfViewer
+          title={viewingPdf.title}
+          url={`/api/v1/materials/${viewingPdf.id}/view`}
+          onClose={() => setViewingPdf(null)}
+        />
+      )}
     </>
   );
 }

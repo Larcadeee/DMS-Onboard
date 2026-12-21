@@ -40,7 +40,7 @@ export default function TraineeDashboardPage() {
             description="Browse the available onboarding programmes and apply to get started."
           />
           <Card>
-            <EmptyState
+            <EmptyState icon="dashboard"
               title="No active onboarding enrolment"
               description="Once your application is approved by an administrator or supervisor, your onboarding programme and daily workflow will appear here."
               action={

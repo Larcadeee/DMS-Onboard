@@ -1,14 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useDropzone } from "react-dropzone";
 import { api } from "@/lib/api/client";
-import { useApi } from "@/lib/hooks";
+import { useApi, clearApiCache } from "@/lib/hooks";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/components/ui/Toast";
 import { formatDateTime, type AuthUser } from "@/lib/format";
 import { Avatar } from "@/components/ui/Avatar";
-import { Badge, Button, Card, DetailRow, ErrorState, Field, Icon, IconButton, Input, PageHeader, PageLoading, Spinner, StatCard, buttonClassName } from "@/components/ui/Primitives";
+import { Badge, Button, Card, DetailRow, ErrorState, Field, Icon, IconButton, Input, PageHeader, PageLoading, Spinner, StatCard, buttonClassName, cn } from "@/components/ui/Primitives";
 
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
 const ALLOWED_PHOTO_TYPES = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
@@ -18,10 +19,9 @@ interface ProfileUser extends AuthUser {
 }
 
 export default function ProfilePage() {
-  const { refresh } = useAuth();
+  const { refresh, updateUser } = useAuth();
   const toast = useToast();
   const { data, loading, error, refetch } = useApi<{ user: ProfileUser }>("/api/v1/profile");
-  const fileInput = useRef<HTMLInputElement>(null);
   const [profile, setProfile] = useState<ProfileUser | null>(null);
   const [form, setForm] = useState({ first_name: "", middle_name: "", last_name: "", email: "", contact_number: "" });
   const [photo, setPhoto] = useState<File | null>(null);
@@ -82,6 +82,30 @@ export default function ProfilePage() {
     setPhoto(file);
   }
 
+  const { getRootProps, getInputProps, isDragActive } = useDropzone({
+    accept: {
+      "image/jpeg": [".jpg", ".jpeg"],
+      "image/png": [".png"],
+      "image/webp": [".webp"],
+    },
+    maxSize: MAX_PHOTO_BYTES,
+    multiple: false,
+    onDrop: (acceptedFiles, fileRejections) => {
+      if (fileRejections.length > 0) {
+        const code = fileRejections[0]?.errors?.[0]?.code;
+        setPhoto(null);
+        setFormError(
+          code === "file-too-large"
+            ? "Profile photos must be 2 MB or smaller."
+            : "Profile photos must be a JPG, JPEG, PNG, or WebP image."
+        );
+        return;
+      }
+
+      choosePhoto(acceptedFiles[0]);
+    },
+  });
+
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaving(true);
@@ -102,8 +126,16 @@ export default function ProfilePage() {
 
       const result = await api.post<{ message: string; user: ProfileUser }>("/api/v1/profile", payload);
       setProfile(result.user);
+      setForm({
+        first_name: result.user.first_name ?? "",
+        middle_name: result.user.middle_name ?? "",
+        last_name: result.user.last_name ?? "",
+        email: result.user.email,
+        contact_number: result.user.contact_number ?? "",
+      });
+      updateUser(result.user);
+      clearApiCache();
       setPhoto(null);
-      if (fileInput.current) fileInput.current.value = "";
       setSuccess("Your profile has been updated.");
       toast.notify("Profile updated successfully.");
       await refresh();
@@ -125,8 +157,16 @@ export default function ProfilePage() {
     try {
       const result = await api.delete<{ message: string; user: ProfileUser }>("/api/v1/profile/photo");
       setProfile(result.user);
+      setForm({
+        first_name: result.user.first_name ?? "",
+        middle_name: result.user.middle_name ?? "",
+        last_name: result.user.last_name ?? "",
+        email: result.user.email,
+        contact_number: result.user.contact_number ?? "",
+      });
+      updateUser(result.user);
+      clearApiCache();
       setPhoto(null);
-      if (fileInput.current) fileInput.current.value = "";
       setSuccess("Your profile photo has been removed.");
       await refresh();
       await refetch();
@@ -151,28 +191,34 @@ export default function ProfilePage() {
 
         {profile && (
           <>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <StatCard title="Role" value={profile.role?.name ?? "—"} />
-              <StatCard title="Permissions" value={profile.permissions.length} tone="default" />
               <StatCard title="Unread Notifications" value={profile.unread_notifications} tone="default" />
             </div>
 
-            <div className="grid gap-4 lg:grid-cols-3">
+            <div className="grid gap-4 lg:grid-cols-2">
               <Card title="Profile Photo" description="JPG, JPEG, PNG or WebP · maximum 2 MB.">
                 <div className="flex flex-col items-center gap-3 text-center">
                   <Avatar src={preview ?? profile.avatar_url} name={displayName} size="lg" />
-                  <input
-                    ref={fileInput}
-                    type="file"
-                    accept="image/jpeg,image/jpg,image/png,image/webp"
-                    className="hidden"
-                    onChange={(e) => choosePhoto(e.target.files?.[0])}
-                  />
+
+                  <div
+                    {...getRootProps()}
+                    className={cn(
+                      "w-full cursor-pointer rounded-lg border border-dashed px-4 py-5 transition-colors",
+                      isDragActive
+                        ? "border-brand bg-brand-soft/40"
+                        : "border-line hover:border-brand/50 hover:bg-canvas"
+                    )}
+                  >
+                    <input {...getInputProps()} aria-label="Upload profile photo" />
+                    <Icon name="upload" className="mx-auto h-5 w-5 text-muted" />
+                    <p className="mt-1.5 text-xs font-medium text-ink-soft">
+                      {isDragActive ? "Drop the image here" : "Drag and drop an image, or click to browse"}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-faint">JPG, PNG or WebP · max 2 MB</p>
+                  </div>
+
                   <div className="flex flex-wrap items-center justify-center gap-2">
-                    <Button type="button" variant="secondary" size="sm" onClick={() => fileInput.current?.click()}>
-                      <Icon name="upload" className="h-4 w-4" />
-                      {profile.avatar_url || preview ? "Replace photo" : "Upload photo"}
-                    </Button>
                     {profile.avatar_url && !photo && (
                       <IconButton
                         label="Remove profile photo"
@@ -187,7 +233,7 @@ export default function ProfilePage() {
                     {photo && (
                       <IconButton
                         label="Cancel photo selection"
-                        onClick={() => { setPhoto(null); if (fileInput.current) fileInput.current.value = ""; }}
+                        onClick={() => setPhoto(null)}
                       >
                         <Icon name="close" className="h-4 w-4" />
                       </IconButton>
@@ -255,17 +301,10 @@ export default function ProfilePage() {
                   <DetailRow label="Last login" value={formatDateTime(profile.last_login_at)} />
                 </dl>
                 <p className="mt-3 text-xs text-faint">
-                  Role, permissions, account status and employment details are managed by administrators and cannot be changed here.
+                  Role, account status and employment details are managed by administrators and cannot be changed here.
                 </p>
               </Card>
 
-              <Card title="Access Permissions" description="Capabilities granted to your role.">
-                <div className="flex flex-wrap gap-1.5">
-                  {profile.permissions.map((permission) => (
-                    <span key={permission} className="rounded-full border bg-canvas px-2.5 py-0.5 font-mono text-xs text-ink-soft">{permission}</span>
-                  ))}
-                </div>
-              </Card>
             </div>
           </>
         )}

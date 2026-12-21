@@ -11,13 +11,17 @@ use App\Models\CompetencyEvaluation;
 use App\Models\DailyJournal;
 use App\Models\Enrollment;
 use App\Models\ModuleCompletion;
+use App\Models\ProgrammeActivity;
 use App\Models\SessionAttendance;
+use App\Models\TraineeEnrollment;
 use App\Models\TrainingMaterial;
 use App\Models\TrainingModule;
 use App\Models\TrainingSession;
 use App\Services\AuditLogger;
 use App\Services\ProgressCalculator;
+use App\Services\StaffNotifier;
 use App\Services\TraineeProfileService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -385,15 +389,36 @@ class TraineePortalController extends Controller
 
     public function materials(Request $request)
     {
-        [, $enrollment] = $this->context($request);
+        if ($legacy = $this->legacyContext($request)) {
+            [, $enrollment] = $legacy;
 
-        $moduleIds = $this->curriculumModules($enrollment)->pluck('id');
+            $moduleIds = $this->curriculumModules($enrollment)->pluck('id');
+
+            $materials = TrainingMaterial::with(['module:id,title', 'phase:id,name', 'program:id,name'])
+                ->where('status', 'published')
+                ->where(function ($query) use ($moduleIds, $enrollment) {
+                    $query->whereIn('training_module_id', $moduleIds)
+                        ->orWhere('program_id', $enrollment->curriculumVersion?->program_id);
+                })
+                ->orderByDesc('created_at')
+                ->get();
+
+            return response()->json(['materials' => $materials]);
+        }
+
+        $enrollment = $this->programmeEnrollment($request);
+
+        if (! $enrollment) {
+            return response()->json(['materials' => []]);
+        }
+
+        $activityIds = $enrollment->programme?->activities()->pluck('id') ?? collect();
 
         $materials = TrainingMaterial::with(['module:id,title', 'phase:id,name', 'program:id,name'])
             ->where('status', 'published')
-            ->where(function ($query) use ($moduleIds, $enrollment) {
-                $query->whereIn('training_module_id', $moduleIds)
-                    ->orWhere('program_id', $enrollment->curriculumVersion?->program_id);
+            ->where(function ($query) use ($activityIds, $enrollment) {
+                $query->whereIn('programme_activity_id', $activityIds)
+                    ->orWhere('programme_id', $enrollment->programme_id);
             })
             ->orderByDesc('created_at')
             ->get();
@@ -419,16 +444,28 @@ class TraineePortalController extends Controller
 
     public function assessments(Request $request)
     {
-        [, $enrollment] = $this->context($request);
-        $modules = $this->curriculumModules($enrollment);
-        $state = $this->assessmentState($enrollment, $modules);
+        if ($legacy = $this->legacyContext($request)) {
+            [, $enrollment] = $legacy;
+            $modules = $this->curriculumModules($enrollment);
+            $state = $this->assessmentState($enrollment, $modules);
 
-        return response()->json($state);
+            return response()->json($state);
+        }
+
+        $enrollment = $this->programmeEnrollment($request);
+
+        return response()->json(
+            $enrollment ? $this->programmeAssessmentState($enrollment) : $this->emptyAssessmentState()
+        );
     }
 
     public function evaluation(Request $request)
     {
-        [, $enrollment] = $this->context($request);
+        if (! $legacy = $this->legacyContext($request)) {
+            return $this->programmeEvaluationResponse($request);
+        }
+
+        [, $enrollment] = $legacy;
 
         $enrollment->loadMissing([
             'curriculumVersion.phases.modules.competencies',
@@ -482,15 +519,27 @@ class TraineePortalController extends Controller
 
     public function saveSelfEvaluation(Request $request, \App\Models\ModuleCompetency $competency, AuditLogger $audit)
     {
-        [$trainee, $enrollment] = $this->context($request);
+        $legacy = $this->legacyContext($request);
 
         $data = $request->validate([
             'rating' => ['required', 'integer', 'between:1,5'],
             'evidence' => ['nullable', 'string', 'max:5000'],
         ]);
 
-        $moduleIds = $this->curriculumModules($enrollment)->pluck('id');
-        abort_unless($moduleIds->contains($competency->training_module_id), 403, 'This competency is not part of your programme.');
+        if ($legacy) {
+            [, $enrollment] = $legacy;
+            $moduleIds = $this->curriculumModules($enrollment)->pluck('id');
+            $authorized = $moduleIds->contains($competency->training_module_id);
+        } else {
+            $enrollment = $this->programmeEnrollment($request);
+            abort_unless($enrollment, 404, 'No onboarding enrollment was found.');
+            $activityIds = $enrollment->programme?->activities()->pluck('id') ?? collect();
+            $authorized = ModuleCompetency::whereKey($competency->id)
+                ->whereIn('programme_activity_id', $activityIds)
+                ->exists();
+        }
+
+        abort_unless($authorized, 403, 'This competency is not part of your programme.');
 
         $evaluation = CompetencyEvaluation::where('enrollment_id', $enrollment->id)
             ->where('module_competency_id', $competency->id)
@@ -523,13 +572,50 @@ class TraineePortalController extends Controller
 
     public function startAttempt(Request $request, Assessment $assessment)
     {
-        [, $enrollment] = $this->context($request);
+        $legacy = $this->legacyContext($request);
+
+        if ($legacy) {
+            [, $enrollment] = $legacy;
+            abort_unless($assessment->trainingModule?->curriculumPhase?->curriculum_version_id === $enrollment->curriculum_version_id, 403, 'This assessment is not assigned to you.');
+            $enrollmentId = $enrollment->id;
+        } else {
+            $enrollment = $this->programmeEnrollment($request);
+            abort_unless($enrollment, 404, 'No onboarding enrollment was found.');
+            $activityIds = $enrollment->programme?->activities()->pluck('id') ?? collect();
+            abort_unless(
+                $assessment->programme_activity_id && $activityIds->contains($assessment->programme_activity_id),
+                403,
+                'This assessment is not assigned to you.'
+            );
+            $enrollmentId = $enrollment->id;
+        }
 
         abort_unless($assessment->is_published && $assessment->assessment_type === 'written', 422, 'This assessment is not available.');
-        abort_unless($assessment->trainingModule?->curriculumPhase?->curriculum_version_id === $enrollment->curriculum_version_id, 403, 'This assessment is not assigned to you.');
+
+        if ($availabilityError = $this->assessmentAvailabilityError($assessment)) {
+            return response()->json(['message' => $availabilityError], 422);
+        }
+
+        $activeAttempt = AssessmentAttempt::where('assessment_id', $assessment->id)
+            ->where('enrollment_id', $enrollmentId)
+            ->where('status', 'in_progress')
+            ->latest()
+            ->first();
+
+        if ($activeAttempt) {
+            if ($this->expireAttemptIfNeeded($activeAttempt)) {
+                return response()->json(['message' => 'The time limit for your previous attempt expired and it was submitted automatically.'], 422);
+            }
+
+            return response()->json([
+                'message' => 'Resuming your attempt.',
+                'attempt' => $activeAttempt,
+                'questions' => $assessment->questions()->get(['id', 'question_type', 'question_text', 'options', 'points']),
+            ]);
+        }
 
         $used = AssessmentAttempt::where('assessment_id', $assessment->id)
-            ->where('enrollment_id', $enrollment->id)->count();
+            ->where('enrollment_id', $enrollmentId)->count();
 
         if ($used >= $assessment->attempts_allowed) {
             return response()->json(['message' => 'You have reached the allowed number of attempts.'], 422);
@@ -537,7 +623,7 @@ class TraineePortalController extends Controller
 
         $attempt = AssessmentAttempt::create([
             'assessment_id' => $assessment->id,
-            'enrollment_id' => $enrollment->id,
+            'enrollment_id' => $enrollmentId,
             'attempt_number' => $used + 1,
             'started_at' => now(),
             'status' => 'in_progress',
@@ -550,9 +636,11 @@ class TraineePortalController extends Controller
 
     public function attempt(Request $request, AssessmentAttempt $attempt)
     {
-        [, $enrollment] = $this->context($request);
+        abort_unless($this->ownsAttempt($request, $attempt), 403);
 
-        abort_unless($attempt->enrollment_id === $enrollment->id, 403);
+        if ($this->expireAttemptIfNeeded($attempt)) {
+            return response()->json(['message' => 'The time limit for this attempt has expired. It was submitted automatically.'], 422);
+        }
 
         $responses = $attempt->responses()
             ->get(['assessment_question_id', 'answer'])
@@ -568,9 +656,14 @@ class TraineePortalController extends Controller
 
     public function submitAttempt(Request $request, AssessmentAttempt $attempt, AuditLogger $audit)
     {
-        [, $enrollment] = $this->context($request);
+        abort_unless($this->ownsAttempt($request, $attempt), 403);
 
-        abort_unless($attempt->enrollment_id === $enrollment->id, 403);
+        $deadline = $this->attemptDeadline($attempt);
+        if ($deadline && now()->gt($deadline)) {
+            $attempt->update(['status' => 'submitted', 'submitted_at' => $deadline]);
+
+            return response()->json(['message' => 'The time limit for this assessment has expired. Your attempt was closed.'], 422);
+        }
         abort_unless($attempt->status === 'in_progress', 422, 'This attempt was already submitted.');
 
         $data = $request->validate([
@@ -615,6 +708,13 @@ class TraineePortalController extends Controller
 
         $audit->record($request, 'assessment.submitted', 'AssessmentAttempt', $attempt->id, 'Trainee submitted an assessment attempt.');
 
+        app(StaffNotifier::class)->notifyStaff(
+            'Assessment submitted',
+            "{$request->user()->displayName()} submitted the assessment \"{$assessment->title}\" on " . now()->format('M j, Y') . ".",
+            "/assessment-results?assessment={$assessment->id}",
+            'assessment'
+        );
+
         return response()->json([
             'message' => 'Assessment submitted successfully.',
             'attempt' => $attempt->fresh(),
@@ -623,7 +723,20 @@ class TraineePortalController extends Controller
 
     public function competencies(Request $request)
     {
-        [, $enrollment] = $this->context($request);
+        if (! $legacy = $this->legacyContext($request)) {
+            $enrollment = $this->programmeEnrollment($request);
+
+            $evaluations = $enrollment
+                ? $enrollment->competencyEvaluations()
+                    ->with(['competency:id,code,name,category,expected_performance,evaluation_criteria', 'evaluator:id,name'])
+                    ->orderByDesc('updated_at')
+                    ->get()
+                : collect();
+
+            return response()->json(['evaluations' => $evaluations]);
+        }
+
+        [, $enrollment] = $legacy;
 
         $evaluations = $enrollment->competencyEvaluations()
             ->with(['competency:id,code,name,category,expected_performance,evaluation_criteria', 'evaluator:id,name'])
@@ -635,7 +748,29 @@ class TraineePortalController extends Controller
 
     public function attendance(Request $request)
     {
-        [, $enrollment] = $this->context($request);
+        if (! $legacy = $this->legacyContext($request)) {
+            $enrollment = $this->programmeEnrollment($request);
+
+            $records = $enrollment
+                ? SessionAttendance::with([
+                    'trainingSession:id,title,starts_at,ends_at,location,status',
+                    'trainingSession.trainingModule:id,title',
+                ])->where('enrollment_id', $enrollment->id)->orderByDesc('updated_at')->get()
+                : collect();
+
+            return response()->json([
+                'attendance' => $records,
+                'summary' => [
+                    'total' => $records->count(),
+                    'present' => $records->where('attendance_status', 'present')->count(),
+                    'absent' => $records->where('attendance_status', 'absent')->count(),
+                    'late' => $records->where('attendance_status', 'late')->count(),
+                    'excused' => $records->where('attendance_status', 'excused')->count(),
+                ],
+            ]);
+        }
+
+        [, $enrollment] = $legacy;
 
         $records = SessionAttendance::with([
             'trainingSession:id,title,starts_at,ends_at,location,status',
@@ -659,7 +794,34 @@ class TraineePortalController extends Controller
 
     public function history(Request $request, ProgressCalculator $calculator)
     {
-        [$trainee] = $this->context($request);
+        if (! $legacy = $this->legacyContext($request)) {
+            $trainee = app(TraineeProfileService::class)->forUser($request->user());
+
+            $history = TraineeEnrollment::with([
+                'programme', 'activityProgress', 'assessmentAttempts', 'competencyEvaluations', 'attendances',
+            ])->where('trainee_id', $trainee->id)->orderByDesc('created_at')->get()
+                ->map(fn (TraineeEnrollment $enrollment) => [
+                    'enrollment_id' => $enrollment->id,
+                    'program' => $enrollment->programme?->name,
+                    'status' => $enrollment->status,
+                    'modules_completed' => $enrollment->activityProgress->where('status', 'completed')->count(),
+                    'modules_total' => $enrollment->activityProgress->count(),
+                    'attendance_rate' => $enrollment->attendances->isNotEmpty()
+                        ? round($enrollment->attendances->whereIn('attendance_status', ['present', 'late'])->count() / $enrollment->attendances->count() * 100)
+                        : 0,
+                    'assessments_passed' => $enrollment->assessmentAttempts->whereIn('status', ['evaluated', 'passed'])->count(),
+                    'assessments_total' => $enrollment->assessmentAttempts->count(),
+                    'competencies_validated' => $enrollment->competencyEvaluations->where('status', 'validated')->count(),
+                    'competencies_total' => $enrollment->competencyEvaluations->count(),
+                    'progress' => $enrollment->progress_percent,
+                    'completed_at' => $enrollment->completed_at,
+                    'enrolled_at' => $enrollment->enrolled_at ?? $enrollment->created_at,
+                ]);
+
+            return response()->json(['history' => $history->values()]);
+        }
+
+        [$trainee] = $legacy;
 
         $enrollments = Enrollment::with([
             'curriculumVersion.program', 'currentPhase', 'moduleCompletions',
@@ -851,9 +1013,12 @@ class TraineePortalController extends Controller
                 $assessment->best_score = $bestScore !== null ? (float) $bestScore : null;
                 $assessment->status = $status;
                 $assessment->due_date = $assessment->available_to ?? $assessment->trainingModule?->due_date;
+                $assessment->is_available = (! $assessment->available_from || now()->gte($assessment->available_from))
+                    && (! $assessment->available_to || now()->lte($assessment->available_to));
                 $assessment->can_start = $assessment->assessment_type === 'written'
                     && $attempts->count() < $assessment->attempts_allowed
-                    && $status !== 'passed';
+                    && $status !== 'passed'
+                    && $assessment->is_available;
                 $assessment->active_attempt = $latest?->status === 'in_progress' ? $latest : null;
 
                 return $assessment;
@@ -1066,7 +1231,7 @@ class TraineePortalController extends Controller
         }
     }
 
-    protected function context(Request $request): array
+    protected function legacyContext(Request $request): ?array
     {
         $trainee = app(TraineeProfileService::class)->forUser($request->user());
 
@@ -1075,8 +1240,408 @@ class TraineePortalController extends Controller
             'moduleCompletions', 'attendances', 'assessmentAttempts.assessment', 'competencyEvaluations',
         ])->where('trainee_id', $trainee->id)->orderByDesc('created_at')->first();
 
-        abort_unless($enrollment, 404, 'No onboarding enrollment was found.');
+        return $enrollment ? [$trainee, $enrollment] : null;
+    }
 
-        return [$trainee, $enrollment];
+    protected function context(Request $request): array
+    {
+        $context = $this->legacyContext($request);
+
+        abort_unless($context, 404, 'No onboarding enrollment was found.');
+
+        return $context;
+    }
+
+    // ==================== PROGRAMME-WORKFLOW PORTAL SUPPORT ====================
+
+    /**
+     * An attempt belongs to either the legacy enrolment or the trainee's
+     * programme enrolment; both are checked so existing records keep working.
+     */
+    private function ownsAttempt(Request $request, AssessmentAttempt $attempt): bool
+    {
+        if ($legacy = $this->legacyContext($request)) {
+            if ($attempt->enrollment_id === $legacy[1]->id) {
+                return true;
+            }
+        }
+
+        $programmeEnrollment = $this->programmeEnrollment($request);
+
+        return $programmeEnrollment !== null && $attempt->enrollment_id === $programmeEnrollment->id;
+    }
+
+    private function assessmentAvailabilityError(Assessment $assessment): ?string
+    {
+        $now = now();
+
+        if ($assessment->available_from && $now->lt($assessment->available_from)) {
+            return 'This assessment is not available yet. It opens on ' . $assessment->available_from->format('M j, Y g:i A') . '.';
+        }
+
+        if ($assessment->available_to && $now->gt($assessment->available_to)) {
+            return 'This assessment is no longer available. The window closed on ' . $assessment->available_to->format('M j, Y g:i A') . '.';
+        }
+
+        return null;
+    }
+
+    private function attemptDeadline(AssessmentAttempt $attempt): ?Carbon
+    {
+        $limit = $attempt->assessment?->time_limit_minutes;
+
+        if (! $limit || ! $attempt->started_at) {
+            return null;
+        }
+
+        return $attempt->started_at->copy()->addMinutes((int) $limit);
+    }
+
+    /** Close an in-progress attempt whose answer duration has elapsed. */
+    private function expireAttemptIfNeeded(AssessmentAttempt $attempt): bool
+    {
+        if ($attempt->status !== 'in_progress') {
+            return false;
+        }
+
+        $deadline = $this->attemptDeadline($attempt);
+
+        if (! $deadline || now()->lt($deadline)) {
+            return false;
+        }
+
+        $attempt->update(['status' => 'submitted', 'submitted_at' => $deadline]);
+
+        return true;
+    }
+
+    /**
+     * Active enrolment in the programme-based onboarding workflow.
+     */
+    private function programmeEnrollment(Request $request): ?TraineeEnrollment
+    {
+        $trainee = app(TraineeProfileService::class)->forUser($request->user());
+
+        return TraineeEnrollment::with([
+            'programme.phases.activities.schedules',
+            'programme.phases.activities.materials',
+            'programme.phases.activities.assessments',
+            'programme.phases.activities.competencies',
+            'activityProgress',
+            'assessmentAttempts.assessment',
+            'competencyEvaluations.competency',
+            'trainee:id,user_id',
+            'trainer:id,name',
+            'supervisor:id,name',
+            'currentPhase',
+        ])->where('trainee_id', $trainee->id)
+            ->whereIn('status', ['enrolled', 'ongoing', 'pending_review', 'completed'])
+            ->latest()
+            ->first();
+    }
+
+    /**
+     * @return Collection<int, ProgrammeActivity>
+     */
+    private function programmeActivities(TraineeEnrollment $enrollment): Collection
+    {
+        return $enrollment->programme?->activities()
+            ->where('is_active', true)
+            ->with(['schedules', 'competencies', 'assessments', 'materials'])
+            ->get()
+            ->sortBy(fn ($activity) => [$activity->first_scheduled_day ?? PHP_INT_MAX, $activity->sort_order])
+            ->values() ?? collect();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function programmeEnrollmentSummary(TraineeEnrollment $enrollment): array
+    {
+        return [
+            'id' => $enrollment->id,
+            'enrollment_number' => $enrollment->enrollment_number,
+            'status' => $enrollment->status,
+            'enrolled_at' => $enrollment->enrolled_at,
+            'started_at' => $enrollment->started_at,
+            'completed_at' => $enrollment->completed_at,
+            'submitted_for_review_at' => $enrollment->submitted_for_review_at,
+            'curriculum_version' => null,
+            'programme' => $enrollment->programme ? [
+                'id' => $enrollment->programme->id,
+                'code' => $enrollment->programme->code,
+                'name' => $enrollment->programme->name,
+                'description' => $enrollment->programme->description,
+                'total_training_days' => $enrollment->programme->total_training_days,
+            ] : null,
+            'current_phase' => $enrollment->currentPhase ? [
+                'id' => $enrollment->currentPhase->id,
+                'name' => $enrollment->currentPhase->display_name,
+                'phase_number' => $enrollment->currentPhase->phase_number,
+            ] : null,
+            'trainer' => $enrollment->trainer ? ['id' => $enrollment->trainer->id, 'name' => $enrollment->trainer->name] : null,
+            'supervisor' => $enrollment->supervisor ? ['id' => $enrollment->supervisor->id, 'name' => $enrollment->supervisor->name] : null,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function programmeCohort(TraineeEnrollment $enrollment, int $day): array
+    {
+        $total = $enrollment->programme?->total_training_days ?? 13;
+
+        return [
+            'programme' => $enrollment->programme?->name,
+            'version' => $enrollment->programme?->code,
+            'mentor' => $enrollment->trainer?->name ?? $enrollment->supervisor?->name,
+            'supervisor' => $enrollment->supervisor?->name,
+            'phase' => $enrollment->currentPhase?->display_name,
+            'day' => $day,
+            'days_total' => $total,
+            'week' => (int) ceil($day / 5),
+            'weeks_total' => (int) ceil($total / 5),
+            'started_at' => $enrollment->started_at,
+        ];
+    }
+
+    private function programmeCurrentDay(TraineeEnrollment $enrollment, Collection $activities): int
+    {
+        $progress = $enrollment->activityProgress->keyBy('activity_id');
+        $next = $activities->first(
+            fn ($activity) => ($progress[$activity->id]->status ?? 'not_started') !== 'completed'
+        );
+
+        return (int) ($next?->first_scheduled_day ?? $enrollment->programme?->total_training_days ?? 13);
+    }
+
+    /**
+     * Assessment state for programme-workflow assessments (linked through
+     * programme_activity_id) while keeping the legacy response contract.
+     *
+     * @return array<string, mixed>
+     */
+    private function programmeAssessmentState(TraineeEnrollment $enrollment, ?Collection $activities = null): array
+    {
+        $activities ??= $this->programmeActivities($enrollment);
+        $activityIds = $activities->pluck('id');
+        $attemptsByAssessment = $enrollment->assessmentAttempts->groupBy('assessment_id');
+
+        $assessments = Assessment::whereIn('programme_activity_id', $activityIds)
+            ->where('is_published', true)
+            ->orderBy('available_to')
+            ->get()
+            ->map(function (Assessment $assessment) use ($attemptsByAssessment, $activities) {
+                $attempts = ($attemptsByAssessment[$assessment->id] ?? collect())
+                    ->sortByDesc('attempt_number')
+                    ->values();
+
+                $latest = $attempts->first();
+                $passedAttempt = $attempts->first(fn ($attempt) => $attempt->score !== null
+                    && (float) $attempt->score >= (float) $assessment->passing_score
+                    && in_array($attempt->status, ['evaluated', 'submitted', 'passed'], true));
+
+                $status = match (true) {
+                    $passedAttempt !== null => 'passed',
+                    $latest?->status === 'in_progress' => 'in_progress',
+                    $latest?->status === 'submitted' => 'pending',
+                    $latest !== null && $latest->score !== null => 'failed',
+                    default => 'not_started',
+                };
+
+                $activity = $activities->firstWhere('id', $assessment->programme_activity_id);
+                $attemptsPayload = $attempts->map(function ($attempt) use ($assessment) {
+                    if (! $assessment->release_results) {
+                        $attempt->score = null;
+                        $attempt->feedback = null;
+                    }
+
+                    return $attempt;
+                });
+
+                $isAvailable = (! $assessment->available_from || now()->gte($assessment->available_from))
+                    && (! $assessment->available_to || now()->lte($assessment->available_to));
+
+                return [
+                    'id' => $assessment->id,
+                    'title' => $assessment->title,
+                    'instructions' => $assessment->instructions,
+                    'assessment_type' => $assessment->assessment_type,
+                    'total_points' => $assessment->total_points,
+                    'passing_score' => $assessment->passing_score,
+                    'time_limit_minutes' => $assessment->time_limit_minutes,
+                    'attempts_allowed' => $assessment->attempts_allowed,
+                    'release_results' => $assessment->release_results,
+                    'due_date' => $assessment->available_to,
+                    'available_from' => $assessment->available_from,
+                    'available_to' => $assessment->available_to,
+                    'is_available' => $isAvailable,
+                    'status' => $status,
+                    'attempts_used' => $attempts->count(),
+                    'best_score' => $passedAttempt?->score ?? $latest?->score,
+                    'can_start' => $assessment->assessment_type === 'written'
+                        && $attempts->count() < $assessment->attempts_allowed
+                        && $status !== 'passed'
+                        && $isAvailable,
+                    'active_attempt' => $latest?->status === 'in_progress' ? $latest : null,
+                    'training_module' => $activity ? [
+                        'id' => $activity->id,
+                        'title' => $activity->title,
+                        'training_day' => $activity->first_scheduled_day,
+                    ] : null,
+                    'attempts' => $attemptsPayload,
+                ];
+            })
+            ->sortBy(fn ($assessment) => $assessment['due_date'] ?? now()->addYear())
+            ->values();
+
+        $scores = $assessments
+            ->filter(fn ($assessment) => $assessment['release_results'] && $assessment['best_score'] !== null)
+            ->map(fn ($assessment) => $assessment['total_points']
+                ? round((float) $assessment['best_score'] / (float) $assessment['total_points'] * 100, 1)
+                : (float) $assessment['best_score']);
+
+        $threshold = $assessments
+            ->filter(fn ($assessment) => $assessment['passing_score'] !== null && $assessment['total_points'])
+            ->map(fn ($assessment) => round((float) $assessment['passing_score'] / (float) $assessment['total_points'] * 100))
+            ->max();
+
+        $nextDue = $assessments->first(fn ($assessment) => $assessment['status'] !== 'passed');
+
+        return [
+            'assessments' => $assessments,
+            'summary' => [
+                'total' => $assessments->count(),
+                'passed' => $assessments->where('status', 'passed')->count(),
+                'pending' => $assessments->whereIn('status', ['not_started', 'in_progress', 'pending', 'failed'])->count(),
+                'average_score' => $scores->isNotEmpty() ? round($scores->avg(), 1) : null,
+                'passing_threshold' => $threshold ?? 80,
+                'next_due' => $nextDue['due_date'] ?? null,
+            ],
+        ];
+    }
+
+    /**
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function programmeCompetencyCriteria(TraineeEnrollment $enrollment, Collection $activities): Collection
+    {
+        $evaluations = $enrollment->competencyEvaluations;
+        $selfId = $enrollment->trainee?->user_id;
+
+        return $activities
+            ->flatMap(fn ($activity) => ($activity->competencies ?? collect())->map(fn ($competency) => [
+                'module' => $activity,
+                'competency' => $competency,
+            ]))
+            ->unique(fn ($row) => $row['competency']->id)
+            ->values()
+            ->map(function ($row) use ($evaluations, $selfId) {
+                $competency = $row['competency'];
+                $rows = $evaluations->where('module_competency_id', $competency->id);
+
+                $self = $rows->firstWhere('self_rating', '!=', null);
+                $mentor = $rows->filter(fn ($evaluation) => $evaluation->rating !== null && $evaluation->evaluator_id !== $selfId)
+                    ->sortByDesc('evaluation_number')
+                    ->first();
+
+                return [
+                    'id' => $competency->id,
+                    'code' => $competency->code,
+                    'name' => $competency->name,
+                    'category' => $competency->category,
+                    'description' => $competency->description,
+                    'expected_performance' => $competency->expected_performance,
+                    'module' => $row['module']->title,
+                    'target' => 4,
+                    'self_rating' => $self?->self_rating,
+                    'self_rated_at' => $self?->self_rated_at,
+                    'mentor_rating' => $mentor?->rating,
+                    'mentor_status' => $mentor?->status ?? 'pending',
+                    'mentor_feedback' => $mentor?->feedback,
+                    'mentor_name' => $mentor?->evaluator?->name,
+                ];
+            });
+    }
+
+    /**
+     * Evaluation dashboard for a trainee enrolled through the programme workflow.
+     */
+    private function programmeEvaluationResponse(Request $request): JsonResponse
+    {
+        $enrollment = $this->programmeEnrollment($request);
+
+        if (! $enrollment) {
+            return response()->json($this->emptyEvaluationPayload());
+        }
+
+        $activities = $this->programmeActivities($enrollment);
+        $criteria = $this->programmeCompetencyCriteria($enrollment, $activities);
+        $assessmentState = $this->programmeAssessmentState($enrollment, $activities);
+        $day = $this->programmeCurrentDay($enrollment, $activities);
+        $progress = $enrollment->activityProgress->keyBy('activity_id');
+
+        $practicalModules = $activities->where('is_required', true)->filter(
+            fn ($activity) => in_array($activity->activity_type, ['training', 'deployment'], true)
+        );
+        $practicalCompleted = $practicalModules->filter(
+            fn ($activity) => ($progress[$activity->id]->status ?? 'not_started') === 'completed'
+        )->count();
+
+        return response()->json([
+            'enrollment' => $this->programmeEnrollmentSummary($enrollment),
+            'cohort' => $this->programmeCohort($enrollment, $day),
+            'criteria' => $criteria,
+            'readiness' => [
+                'practical_completed' => $practicalCompleted,
+                'practical_total' => $practicalModules->count(),
+                'assessments_passed' => $assessmentState['summary']['passed'],
+                'assessments_total' => $assessmentState['summary']['total'],
+                'self_rated' => $criteria->whereNotNull('self_rating')->count(),
+                'criteria_total' => $criteria->count(),
+                'mentor_rated' => $criteria->whereNotNull('mentor_rating')->count(),
+            ],
+            'review_session' => null,
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function emptyEvaluationPayload(): array
+    {
+        return [
+            'enrollment' => null,
+            'cohort' => ['programme' => null, 'mentor' => null, 'phase' => null, 'day' => 0, 'days_total' => 0],
+            'criteria' => [],
+            'readiness' => [
+                'practical_completed' => 0,
+                'practical_total' => 0,
+                'assessments_passed' => 0,
+                'assessments_total' => 0,
+                'self_rated' => 0,
+                'criteria_total' => 0,
+                'mentor_rated' => 0,
+            ],
+            'review_session' => null,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function emptyAssessmentState(): array
+    {
+        return [
+            'assessments' => [],
+            'summary' => [
+                'total' => 0,
+                'passed' => 0,
+                'pending' => 0,
+                'average_score' => null,
+                'passing_threshold' => 80,
+                'next_due' => null,
+            ],
+        ];
     }
 }

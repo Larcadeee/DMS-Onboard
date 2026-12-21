@@ -158,6 +158,7 @@ export default function AssessmentResultsPage() {
               ) },
             ]}
             emptyTitle="No assessment attempts"
+            emptyIcon="evaluation"
           />
 
           <div className="mt-4 border-t border-line pt-3">

@@ -191,6 +191,7 @@ export default function ReportsPage() {
                 { key: "assessment_pass_rate", label: "Assessment Pass", render: (row) => `${row.assessment_pass_rate}%` },
               ]}
               emptyTitle="No program data"
+              emptyIcon="chart"
             />
           </Card>
         )}
@@ -214,6 +215,7 @@ export default function ReportsPage() {
                 { key: "completed_at", label: "Completed", render: (row) => formatDate(row.completed_at) },
               ]}
               emptyTitle="No completed onboarding records"
+              emptyIcon="chart"
               emptyDescription="Completed enrollments will appear here after final approval."
             />
           </Card>

@@ -165,6 +165,7 @@ export default function CompetenciesPage() {
               },
             ]}
             emptyTitle="No competencies defined"
+            emptyIcon="competencies"
           />
 
           <div className="mt-4 border-t pt-3">

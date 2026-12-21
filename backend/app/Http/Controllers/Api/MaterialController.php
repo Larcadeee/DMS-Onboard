@@ -35,6 +35,7 @@ class MaterialController extends Controller
 
     public function store(Request $request, AuditLogger $audit)
     {
+        $this->assertNoPhpUploadError($request);
         $data = $request->validate($this->rules());
 
         $material = new TrainingMaterial($data);
@@ -42,13 +43,18 @@ class MaterialController extends Controller
 
         if ($request->hasFile('file')) {
             $file = $request->file('file');
-            $material->file_path = $file->store('training-materials', 'local');
+            $path = $file->store('training-materials', 'local');
+            if ($path === false) {
+                return response()->json(['message' => 'Failed to store the uploaded file. Please try again.'], 500);
+            }
+            $material->file_path = $path;
             $material->original_filename = $file->getClientOriginalName();
-            $material->mime_type = $file->getClientMimeType();
+            $material->mime_type = $file->getClientMimeType() ?: $file->getMimeType();
             $material->file_size = $file->getSize();
         }
 
         $material->save();
+        $material->load(['program:id,name', 'phase:id,name', 'module:id,title', 'uploader:id,name']);
         $audit->record($request, 'material.created', 'TrainingMaterial', $material->id, 'Training material uploaded.');
 
         return response()->json(['message' => 'Material saved successfully.', 'material' => $material], 201);
@@ -56,22 +62,29 @@ class MaterialController extends Controller
 
     public function update(Request $request, TrainingMaterial $material, AuditLogger $audit)
     {
+        $this->assertNoPhpUploadError($request);
         $data = $request->validate($this->rules(false));
 
         if ($request->hasFile('file')) {
+            $file = $request->file('file');
+            $path = $file->store('training-materials', 'local');
+            if ($path === false) {
+                return response()->json(['message' => 'Failed to store the uploaded file. Please try again.'], 500);
+            }
+
             if ($material->file_path) {
                 Storage::disk('local')->delete($material->file_path);
             }
 
-            $file = $request->file('file');
-            $data['file_path'] = $file->store('training-materials', 'local');
+            $data['file_path'] = $path;
             $data['original_filename'] = $file->getClientOriginalName();
-            $data['mime_type'] = $file->getClientMimeType();
+            $data['mime_type'] = $file->getClientMimeType() ?: $file->getMimeType();
             $data['file_size'] = $file->getSize();
             $data['version'] = $material->version + 1;
         }
 
         $material->update($data);
+        $material->load(['program:id,name', 'phase:id,name', 'module:id,title', 'uploader:id,name']);
         $audit->record($request, 'material.updated', 'TrainingMaterial', $material->id, 'Training material updated.');
 
         return response()->json(['message' => 'Material updated successfully.', 'material' => $material]);
@@ -87,13 +100,30 @@ class MaterialController extends Controller
     public function view(TrainingMaterial $material)
     {
         abort_unless($material->file_path && Storage::disk('local')->exists($material->file_path), 404, 'File not found.');
-        abort_unless($material->mime_type === 'application/pdf', 415, 'Only PDF materials can be viewed inline.');
+
+        $isPdf = str_contains(strtolower($material->mime_type ?? ''), 'pdf')
+            || str_ends_with(strtolower($material->original_filename ?? $material->file_path), '.pdf');
+
+        abort_unless($isPdf, 415, 'Only PDF materials can be viewed inline.');
 
         return Storage::disk('local')->response($material->file_path, $material->original_filename, [
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => 'inline; filename="' . addslashes($material->original_filename ?? 'document.pdf') . '"',
             'X-Content-Type-Options' => 'nosniff',
         ]);
+    }
+
+    protected function assertNoPhpUploadError(Request $request): void
+    {
+        if (isset($_FILES['file']) && is_array($_FILES['file'])) {
+            $err = $_FILES['file']['error'] ?? UPLOAD_ERR_OK;
+            if (in_array($err, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) {
+                $limit = ini_get('upload_max_filesize') ?: 'server limit';
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'file' => ["The file exceeds the server upload limit ({$limit}). Please upload a smaller file or increase PHP's upload_max_filesize."],
+                ]);
+            }
+        }
     }
 
     public function archive(Request $request, TrainingMaterial $material, AuditLogger $audit)
@@ -115,7 +145,7 @@ class MaterialController extends Controller
             'training_module_id' => ['nullable', 'exists:training_modules,id'],
             'document_type' => ['nullable', 'string', 'max:50'],
             'status' => ['nullable', 'in:draft,published,archived'],
-            'file' => [$creating ? 'required' : 'nullable', 'file', 'max:20480', 'mimes:pdf,doc,docx,xls,xlsx,ppt,pptx,png,jpg,jpeg,mp4,txt'],
+            'file' => [$creating ? 'required' : 'nullable', 'file', 'max:20480', 'mimes:pdf,doc,docx,xls,xlsx,ppt,pptx,png,jpg,jpeg,webp,mp4,txt'],
         ];
     }
 }

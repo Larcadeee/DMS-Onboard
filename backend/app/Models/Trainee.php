@@ -47,8 +47,18 @@ class Trainee extends Model
         return $this->hasMany(TraineeDocument::class);
     }
 
-    public function enrollments()
-{
-    return $this->hasMany(Enrollment::class);
-}
+    public function enrollments(): HasMany
+    {
+        return $this->hasMany(Enrollment::class);
+    }
+
+    public function programmeEnrollments(): HasMany
+    {
+        return $this->hasMany(TraineeEnrollment::class);
+    }
+
+    public function admissions(): HasMany
+    {
+        return $this->hasMany(TraineeAdmission::class);
+    }
 }

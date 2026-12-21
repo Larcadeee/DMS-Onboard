@@ -34,7 +34,7 @@ export default function TraineeHistoryPage() {
         {loading && <PageLoading label="Loading training history" />}
         {error && <ErrorState message={error} onRetry={refetch} />}
 
-        {data && data.history.length === 0 && <Card><EmptyState title="No training history" description="Your onboarding enrollments will appear here." /></Card>}
+        {data && data.history.length === 0 && <Card><EmptyState icon="history" title="No training history" description="Your onboarding enrollments will appear here." /></Card>}
 
         <div className="space-y-4">
           {data?.history.map((item) => (

@@ -45,6 +45,10 @@ Route::prefix('v1')->group(function () {
 
         Route::get('/my/daily-journals', [DailyJournalController::class, 'index']);
         Route::put('/my/daily-journals/{day}', [DailyJournalController::class, 'save']);
+        Route::post('/my/daily-journals/{day}', [DailyJournalController::class, 'save']);
+        Route::delete('/my/daily-journals/{day}/attachments/{attachment}', [DailyJournalController::class, 'deleteAttachment']);
+        Route::get('/daily-journals/attachments/{attachment}/download', [DailyJournalController::class, 'downloadAttachment']);
+        Route::get('/daily-journals/attachments/{attachment}/view', [DailyJournalController::class, 'viewAttachment']);
         Route::get('/daily-journals', [DailyJournalController::class, 'index'])->middleware('permission:journals.review');
         Route::post('/daily-journals/{journal}/review', [DailyJournalController::class, 'review'])->middleware('permission:journals.review');
 
@@ -90,10 +94,13 @@ Route::prefix('v1')->group(function () {
         Route::middleware('permission:trainees.archive')->delete('/trainees/{trainee}', [TraineeController::class, 'archive']);
 
         // Programmes (new structure)
-        Route::middleware('permission:programs.view')->group(function () {
-            Route::get('/programmes', [ProgrammeController::class, 'index']);
-            Route::get('/programmes/{programme}', [ProgrammeController::class, 'show']);
-        });
+        // Browsing available programmes is open to every active authenticated
+        // user (trainees included); ProgrammePolicy hides drafts/inactive ones
+        // from non-managers. Management below still requires programs.*.
+        Route::get('/programmes', [ProgrammeController::class, 'index'])
+            ->middleware('can:viewAny,App\Models\Programme');
+        Route::get('/programmes/{programme}', [ProgrammeController::class, 'show'])
+            ->middleware('can:view,programme');
         Route::middleware('permission:programs.create')->post('/programmes', [ProgrammeController::class, 'store']);
         Route::middleware('permission:programs.update')->group(function () {
             Route::put('/programmes/{programme}', [ProgrammeController::class, 'update']);
@@ -124,11 +131,13 @@ Route::prefix('v1')->group(function () {
         });
 
         // Trainee Admissions & Enrollments
-        Route::middleware('permission:programs.view')->post('/programmes/{programme}/apply', [ProgrammeController::class, 'apply']);
+        Route::post('/programmes/{programme}/apply', [ProgrammeController::class, 'apply'])
+            ->middleware('can:apply,programme');
         Route::middleware('permission:trainees.create')->group(function () {
             Route::post('/admissions', [ProgrammeController::class, 'admitTrainee']);
             Route::post('/admissions/{admission}/approve', [ProgrammeController::class, 'approveAdmission']);
             Route::post('/admissions/{admission}/reject', [ProgrammeController::class, 'rejectAdmission']);
+            Route::post('/admissions/{admission}/reset', [ProgrammeController::class, 'resetAdmission']);
         });
         Route::middleware('permission:trainees.view')->get('/admissions/pending', [ProgrammeController::class, 'pendingAdmissions']);
         Route::middleware('permission:trainees.view')->get('/programmes/{programme}/admissions', [ProgrammeController::class, 'admissions']);
@@ -286,12 +295,9 @@ Route::prefix('v1')->group(function () {
             Route::get('/assessment-attempts/{attempt}', [TraineePortalController::class, 'attempt']);
             Route::post('/assessment-attempts/{attempt}/submit', [TraineePortalController::class, 'submitAttempt']);
             Route::get('/evaluation', [TraineePortalController::class, 'evaluation']);
-            Route::put('/evaluation/{competency}', [TraineePortalController::class, 'saveSelfEvaluation']);
             Route::get('/competencies', [TraineePortalController::class, 'competencies']);
             Route::get('/attendance', [TraineePortalController::class, 'attendance']);
             Route::get('/history', [TraineePortalController::class, 'history']);
-            Route::get('/daily-journals', [DailyJournalController::class, 'index']);
-            Route::put('/daily-journals/{day}', [DailyJournalController::class, 'save']);
         });
 
         // Supervisor/Admin Monitoring

@@ -160,6 +160,7 @@ export default function AttendancePage() {
               { key: "remarks", label: "Remarks", render: (row) => row.remarks ?? "—" },
             ]}
             emptyTitle="No attendance records"
+            emptyIcon="attendance"
           />
 
           <div className="mt-4 border-t pt-3">

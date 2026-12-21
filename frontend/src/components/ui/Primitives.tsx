@@ -16,6 +16,7 @@ export {
   type ButtonSize,
 } from "./Button";
 export { ActionMenu, type ActionMenuItem } from "./ActionMenu";
+export { ScheduleDayPicker } from "./ScheduleDayPicker";
 export { Card, StatCard } from "./Card";
 export { PageHeader, PageShell, StatGrid, Toolbar, FormGrid, CardFooter, SplitLayout } from "./Page";
 export { Badge, ProgressBar, statusTone } from "./Badge";

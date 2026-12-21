@@ -96,7 +96,9 @@ class User extends Authenticatable
             return null;
         }
 
-        return '/api/v1/users/' . $this->id . '/avatar?v=' . ($this->updated_at?->timestamp ?? time());
+        $version = substr(sha1($this->profile_photo_path), 0, 8) . '-' . ($this->updated_at?->timestamp ?? time());
+
+        return '/api/v1/users/' . $this->id . '/avatar?v=' . $version;
     }
 
     public function displayName(): string
@@ -133,10 +135,16 @@ class User extends Authenticatable
 
     /**
      * Override the default can() method to use our permission system.
+     *
+     * Only plain permission strings are resolved here. Ability checks that
+     * carry arguments (for example policy checks such as
+     * can('viewAny', Programme::class)) must fall through to the Gate so the
+     * registered policy decides, instead of being treated as a permission
+     * slug.
      */
     public function can($ability, $arguments = [])
     {
-        if (is_string($ability)) {
+        if (is_string($ability) && empty($arguments)) {
             return $this->hasPermission($ability);
         }
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+import dynamic from "next/dynamic";
 import { ResourcePage } from "@/components/ui/ResourcePage";
 import { Badge, Icon, IconButton } from "@/components/ui/Primitives";
 import { useApi } from "@/lib/hooks";
@@ -7,12 +9,16 @@ import { useAuth } from "@/lib/auth";
 import { downloadFile } from "@/lib/api/client";
 import { formatDate, titleCase } from "@/lib/format";
 
+const PdfViewer = dynamic(() => import("@/components/ui/PdfViewer"), { ssr: false });
+
 export default function MaterialsPage() {
   const { can } = useAuth();
   const programs = useApi<Array<{ id: number; name: string; code: string }>>("/api/v1/lookups/programs");
   const modules = useApi<Array<{ id: number; code: string; title: string }>>("/api/v1/lookups/modules");
+  const [viewingPdf, setViewingPdf] = useState<{ id: number; title: string } | null>(null);
 
   return (
+    <>
       <ResourcePage
         title="Training Materials"
         description="Central repository of learning guides, references and training documents."
@@ -61,7 +67,7 @@ export default function MaterialsPage() {
             type: "select",
             options: ["draft", "published", "archived"].map((value) => ({ value, label: titleCase(value) })),
           },
-          { name: "file", label: "File", type: "file", accept: ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.png,.jpg,.jpeg,.mp4,.txt", hint: "PDF, Office documents, images or video up to 20MB.", colSpan: 2 },
+          { name: "file", label: "File", type: "file", required: true, accept: ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.png,.jpg,.jpeg,.webp,.mp4,.txt", hint: "PDF, Office documents, images or video up to 20MB.", colSpan: 2 },
         ]}
         transformForm={(values) => {
           const form = new FormData();
@@ -72,6 +78,24 @@ export default function MaterialsPage() {
             else form.append(key, String(value));
           });
           return form;
+        }}
+        validateForm={async (values) => {
+          const file = values.file;
+          if (!(file instanceof File)) return;
+          if (file.size === 0) return "The selected file is empty.";
+          if (file.size > 20 * 1024 * 1024) return "Files must be 20 MB or smaller.";
+
+          const isPdf = file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf";
+          if (isPdf) {
+            try {
+              const bytes = new Uint8Array(await file.arrayBuffer());
+              const pdfLib = await import("pdf-lib");
+              const document = await pdfLib.PDFDocument.load(bytes);
+              if (document.getPageCount() < 1) return "The selected PDF has no pages.";
+            } catch {
+              return "The selected file is not a valid PDF.";
+            }
+          }
         }}
         formTitle={{ create: "Upload Training Material", edit: "Edit Training Material" }}
         columns={[
@@ -94,6 +118,17 @@ export default function MaterialsPage() {
                 <Icon name="download" className="h-4 w-4" />
               </IconButton>
             )}
+            {Boolean(row.file_path) && (String(row.mime_type ?? "").toLowerCase().includes("pdf")
+              || String(row.original_filename ?? "").toLowerCase().endsWith(".pdf")
+              || String(row.file_path ?? "").toLowerCase().endsWith(".pdf")) && (
+              <IconButton
+                label="View PDF"
+                variant="secondary"
+                onClick={() => setViewingPdf({ id: Number(row.id), title: String(row.title ?? "Learning material") })}
+              >
+                <Icon name="view" className="h-4 w-4" />
+              </IconButton>
+            )}
             {can("materials.manage") && (
               <IconButton label="Edit material" onClick={() => edit(row)}>
                 <Icon name="edit" className="h-4 w-4" />
@@ -107,5 +142,14 @@ export default function MaterialsPage() {
           </>
         )}
       />
+
+      {viewingPdf && (
+        <PdfViewer
+          title={viewingPdf.title}
+          url={`/api/v1/materials/${viewingPdf.id}/view`}
+          onClose={() => setViewingPdf(null)}
+        />
+      )}
+    </>
   );
 }

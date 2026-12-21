@@ -76,6 +76,7 @@ export default function AuditLogsPage() {
               ) },
             ]}
             emptyTitle="No audit entries"
+            emptyIcon="audit"
             emptyDescription="Activity is recorded automatically as users work in the system."
           />
 

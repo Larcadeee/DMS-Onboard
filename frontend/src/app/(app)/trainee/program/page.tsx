@@ -87,6 +87,7 @@ export default function TraineeProgramPage() {
   const search = (searchParams.get("search") ?? "").trim().toLowerCase();
   const [filter, setFilter] = useState<ModuleFilter>("all");
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
+  const [selectedPhase, setSelectedPhase] = useState<number | null>(null);
 
   const modules = useMemo(
     () =>
@@ -104,6 +105,7 @@ export default function TraineeProgramPage() {
       }
 
       if (selectedDay !== null && module.training_day !== selectedDay) return false;
+      if (selectedPhase !== null && phase.id !== selectedPhase) return false;
 
       if (filter === "active") return module.activity_status === "in_progress";
       if (filter === "completed") return module.is_completed;
@@ -111,7 +113,7 @@ export default function TraineeProgramPage() {
 
       return true;
     });
-  }, [modules, search, selectedDay, filter]);
+  }, [modules, search, selectedDay, selectedPhase, filter]);
 
   const currentModule = modules.find(({ module }) => !module.is_completed)?.module;
 
@@ -130,7 +132,7 @@ export default function TraineeProgramPage() {
             description="Browse available onboarding programmes and apply to begin your onboarding."
           />
           <Card>
-            <EmptyState
+            <EmptyState icon="program"
               title="No active onboarding enrolment"
               description="You are not enrolled in an onboarding programme yet. Browse the available programmes and submit an application for review."
               action={
@@ -197,10 +199,17 @@ export default function TraineeProgramPage() {
                 <button
                   key={phase.id}
                   type="button"
-                  onClick={() => setSelectedDay(null)}
+                  onClick={() => setSelectedPhase(selectedPhase === phase.id ? null : phase.id)}
+                  aria-pressed={selectedPhase === phase.id}
                   className={cn(
                     "rounded-md border p-3 text-left transition-colors",
-                    phase.is_completed ? "border-success-border bg-success-soft/60" : isCurrentPhase || phase.completed_modules > 0 ? "border-brand/25 bg-brand-soft/50" : "border-line bg-surface-low"
+                    selectedPhase === phase.id
+                      ? "ring-2 ring-brand border-brand bg-brand-soft/60"
+                      : phase.is_completed
+                        ? "border-success-border bg-success-soft/60 hover:border-success"
+                        : isCurrentPhase || phase.completed_modules > 0
+                          ? "border-brand/25 bg-brand-soft/50 hover:border-brand/60"
+                          : "border-line bg-surface-low hover:border-line-strong"
                   )}
                 >
                   <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">Phase {phase.programme_phase_number ?? phase.phase_number}</p>
@@ -276,17 +285,27 @@ export default function TraineeProgramPage() {
             </div>
           }
         >
-          {selectedDay !== null ? (
-            <div className="mb-3 flex items-center justify-between rounded-md bg-surface-low px-3 py-2 text-xs text-muted">
-              Showing activities for Day {selectedDay}
-              <button type="button" onClick={() => setSelectedDay(null)} className="font-semibold text-brand-dark hover:underline">
-                Clear day filter
+          {selectedDay !== null || selectedPhase !== null ? (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md bg-surface-low px-3 py-2 text-xs text-muted">
+              <span>
+                Filtering by{" "}
+                {[
+                  selectedPhase !== null ? data.phases.find((p) => p.id === selectedPhase)?.name ?? `Phase` : null,
+                  selectedDay !== null ? `Day ${selectedDay}` : null,
+                ].filter(Boolean).join(" · ")}
+              </span>
+              <button
+                type="button"
+                onClick={() => { setSelectedDay(null); setSelectedPhase(null); }}
+                className="font-semibold text-brand-dark hover:underline"
+              >
+                Clear filters
               </button>
             </div>
           ) : null}
 
           {filtered.length === 0 ? (
-            <EmptyState title="No modules match this view" description="Try a different filter or clear the search." />
+            <EmptyState icon="activity" title="No modules match this view" description="Try a different filter or clear the search." />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[720px] text-left text-sm">
@@ -306,12 +325,17 @@ export default function TraineeProgramPage() {
                     const action = module.is_completed ? "Review" : module.activity_status === "in_progress" ? "Resume" : "Open";
 
                     return (
-                      <tr key={module.id}>
+                      <tr key={module.id} className="transition-colors hover:bg-surface-low/60">
                         <td className="py-3 pr-3">
-                          <p className="font-medium text-ink">
-                            <span className="font-mono text-[11px] text-muted">{module.code}</span> — {module.title}
-                          </p>
-                          <p className="mt-0.5 text-xs text-muted">{phase.name}</p>
+                          <Link
+                            href={`/trainee/activities/${module.id}`}
+                            className="group block focus:outline-none focus:underline"
+                          >
+                            <p className="font-medium text-ink group-hover:text-brand-dark">
+                              <span className="font-mono text-[11px] text-muted">{module.code}</span> — {module.title}
+                            </p>
+                            <p className="mt-0.5 text-xs text-muted">{phase.name}</p>
+                          </Link>
                         </td>
                         <td className="py-3 pr-3 text-xs text-ink-soft">
                           {module.training_day ? `Day ${module.training_day}` : "—"}

@@ -48,7 +48,8 @@ class ProfileTest extends TestCase
             ])
             ->assertOk()
             ->assertJsonPath('user.name', 'Jose Dela Cruz')
-            ->assertJsonPath('user.email', 'jose.updated@example.com');
+            ->assertJsonPath('user.email', 'jose.updated@example.com')
+            ->assertJsonPath('user.unread_notifications', 0);
 
         $user->refresh();
 

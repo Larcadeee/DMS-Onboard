@@ -120,6 +120,7 @@ export default function OnboardingProgressPage() {
               ) },
             ]}
             emptyTitle="No onboarding records"
+            emptyIcon="history"
           />
 
           <div className="mt-4 border-t border-line pt-3">

@@ -29,8 +29,16 @@ interface DashboardData {
   trainee_progress: ProgressRow[];
 }
 
+interface NotificationSummary {
+  unread_count: number;
+  notifications: {
+    data: Array<{ id: number; title: string; message?: string | null; link?: string | null; created_at: string; read_at?: string | null }>;
+  };
+}
+
 export default function DashboardPage() {
   const { data, loading, error, refetch } = useApi<DashboardData>("/api/v1/dashboard");
+  const alerts = useApi<NotificationSummary>("/api/v1/notifications?per_page=3");
 
   return (
       <PageShell>
@@ -39,6 +47,28 @@ export default function DashboardPage() {
           description="Operational overview of the Emergency Telecommunicator onboarding program."
           actions={<Link href="/onboarding-progress" className={buttonClassName("secondary")}>View onboarding progress</Link>}
         />
+
+        {(alerts.data?.unread_count ?? 0) > 0 && (
+          <section className="rounded-lg border border-warning-border bg-warning-soft px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-start gap-3">
+                <Icon name="notifications" className="mt-0.5 h-4 w-4 text-warning" />
+                <div>
+                  <p className="text-sm font-semibold text-warning">
+                    {alerts.data?.unread_count} unread notification{alerts.data?.unread_count === 1 ? "" : "s"}
+                  </p>
+                  <p className="text-xs text-warning">
+                    {alerts.data?.notifications.data[0]?.title ?? "New trainee activity"}
+                    {alerts.data?.notifications.data[0]?.message ? ` · ${alerts.data.notifications.data[0].message}` : ""}
+                  </p>
+                </div>
+              </div>
+              <Link href="/notifications" className={buttonClassName("secondary", "sm")}>
+                Review notifications
+              </Link>
+            </div>
+          </section>
+        )}
 
         {loading && <PageLoading label="Loading dashboard overview" />}
         {error && <ErrorState message={error} onRetry={refetch} />}
@@ -140,6 +170,7 @@ export default function DashboardPage() {
                   },
                 ]}
                 emptyTitle="No onboarding progress yet"
+                emptyIcon="dashboard"
                 emptyDescription="Register a trainee and assign a program to start tracking progress."
               />
             </Card>

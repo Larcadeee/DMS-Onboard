@@ -73,7 +73,7 @@ export default function TraineeMaterialsPage() {
           {loading && <LoadingSkeleton rows={4} />}
           {error && <ErrorState message={error} onRetry={refetch} />}
           {!loading && materials.length === 0 && (
-            <EmptyState title="No materials available" description="Your trainer has not published learning materials for your program yet." />
+            <EmptyState icon="materials" title="No materials available" description="Your trainer has not published learning materials for your program yet." />
           )}
 
           <ul className="divide-y divide-line">

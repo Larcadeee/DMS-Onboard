@@ -1,11 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { api } from "@/lib/api/client";
+import { useMemo, useState } from "react";
 import { useApi } from "@/lib/hooks";
-import { useToast } from "@/components/ui/Toast";
 import { formatDateTime, titleCase } from "@/lib/format";
-import { Badge, Button, Card, EmptyState, ErrorState, Icon, PageHeader, PageLoading, cn } from "@/components/ui/Primitives";
+import { Badge, Card, EmptyState, ErrorState, Icon, PageHeader, PageLoading, cn } from "@/components/ui/Primitives";
 
 interface Criterion {
   id: number;
@@ -42,54 +40,19 @@ interface EvaluationData {
 type Filter = "all" | "self_rated" | "pending";
 
 export default function TraineeEvaluationPage() {
-  const toast = useToast();
   const { data, loading, error, refetch } = useApi<EvaluationData>("/api/v1/my/evaluation");
   const [filter, setFilter] = useState<Filter>("all");
-  const [ratings, setRatings] = useState<Record<number, number>>({});
-  const [saved, setSaved] = useState<Record<number, boolean>>({});
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (!data) return;
-    setRatings(Object.fromEntries(data.criteria.filter((criterion) => criterion.self_rating).map((criterion) => [criterion.id, criterion.self_rating as number])));
-  }, [data]);
 
   const criteria = useMemo(() => data?.criteria ?? [], [data?.criteria]);
   const readiness = data?.readiness;
 
   const filtered = useMemo(() => {
-    if (filter === "self_rated") return criteria.filter((criterion) => ratings[criterion.id]);
-    if (filter === "pending") return criteria.filter((criterion) => !ratings[criterion.id]);
+    if (filter === "self_rated") return criteria.filter((criterion) => criterion.self_rating);
+    if (filter === "pending") return criteria.filter((criterion) => !criterion.self_rating);
     return criteria;
-  }, [criteria, filter, ratings]);
+  }, [criteria, filter]);
 
-  const ratedCount = Object.keys(ratings).length;
-
-  async function saveSelfReview() {
-    if (!data) return;
-
-    const changed = data.criteria.filter((criterion) => ratings[criterion.id] && ratings[criterion.id] !== criterion.self_rating);
-
-    if (changed.length === 0 && ratedCount === 0) {
-      toast.notify("Select a self-rating for at least one competency area.", "error");
-      return;
-    }
-
-    setSaving(true);
-
-    try {
-      await Promise.all(
-        changed.map((criterion) => api.put(`/api/v1/my/evaluation/${criterion.id}`, { rating: ratings[criterion.id] }))
-      );
-      setSaved(Object.fromEntries(changed.map((criterion) => [criterion.id, true])));
-      toast.notify("Self-review saved. Your evaluator will review it during the session.", "success");
-      await refetch();
-    } catch (err) {
-      toast.notify(err instanceof Error ? err.message : "Unable to save your self-review.", "error");
-    } finally {
-      setSaving(false);
-    }
-  }
+  const ratedCount = criteria.filter((criterion) => criterion.self_rating).length;
 
   if (loading && !data) {
     return (
@@ -110,23 +73,17 @@ export default function TraineeEvaluationPage() {
         <PageHeader
           title="Mid-Point Competency Evaluation"
           badge={
-            <Badge status={readiness.self_rated >= readiness.criteria_total && readiness.criteria_total > 0 ? "completed" : "pending"}>
-              {readiness.self_rated >= readiness.criteria_total && readiness.criteria_total > 0 ? "Self-Review Complete" : "Self-Review Open"}
+            <Badge status={readiness.mentor_rated >= readiness.criteria_total && readiness.criteria_total > 0 ? "completed" : "pending"}>
+              {readiness.mentor_rated >= readiness.criteria_total && readiness.criteria_total > 0 ? "Mentor Review Complete" : "Mentor Review Pending"}
             </Badge>
           }
           description={`EVL-01 · ${data.cohort.phase ?? "Onboarding"}${data.review_session ? ` · Review scheduled ${formatDateTime(data.review_session.starts_at)}` : " · Review schedule to be confirmed"}`}
-          actions={
-            <Button onClick={() => void saveSelfReview()} loading={saving}>
-              <Icon name="check" className="h-4 w-4" />
-              Submit Self-Review
-            </Button>
-          }
         />
 
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_330px]">
           <Card
             title="Competency Rubric"
-            description={`Complete your self-rating for each core area prior to your review with ${data.review_session?.evaluator ?? data.cohort.mentor ?? "your mentor"}.`}
+            description={`Review the competency rubric recorded for your onboarding before your review with ${data.review_session?.evaluator ?? data.cohort.mentor ?? "your mentor"}.`}
             actions={
               <div className="flex flex-wrap gap-1 rounded-md border border-line bg-surface-low p-0.5" role="tablist" aria-label="Rubric filter">
                 {([
@@ -152,7 +109,7 @@ export default function TraineeEvaluationPage() {
             }
           >
             {filtered.length === 0 ? (
-              <EmptyState title="No criteria in this view" description="Your programme has not published competency criteria for this phase yet." />
+              <EmptyState icon="evaluation" title="No criteria in this view" description="Your programme has not published competency criteria for this phase yet." />
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[680px] text-left text-sm">
@@ -177,22 +134,9 @@ export default function TraineeEvaluationPage() {
                         </td>
                         <td className="py-3 pr-3 text-xs tabular-nums text-ink-soft">{criterion.target} / 5</td>
                         <td className="py-3 pr-3">
-                          <select
-                            aria-label={`Self-rating for ${criterion.name}`}
-                            value={ratings[criterion.id] ?? ""}
-                            onChange={(event) => {
-                              const value = Number(event.target.value);
-                              setRatings((current) => ({ ...current, [criterion.id]: value }));
-                              setSaved((current) => ({ ...current, [criterion.id]: false }));
-                            }}
-                            className="h-9 w-24 rounded-md border border-line-strong bg-surface px-2 text-sm text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/10"
-                          >
-                            <option value="">Select</option>
-                            {[1, 2, 3, 4, 5].map((value) => (
-                              <option key={value} value={value}>{value} / 5</option>
-                            ))}
-                          </select>
-                          {saved[criterion.id] ? <span className="mt-1 block text-[10px] text-success">Saved</span> : null}
+                          <span className="text-xs tabular-nums text-ink-soft">
+                            {criterion.self_rating ? `${criterion.self_rating} / 5` : "Not rated"}
+                          </span>
                         </td>
                         <td className="py-3 pr-3 text-xs tabular-nums text-ink-soft">
                           {criterion.mentor_rating ? `${criterion.mentor_rating} / 5` : "Pending"}

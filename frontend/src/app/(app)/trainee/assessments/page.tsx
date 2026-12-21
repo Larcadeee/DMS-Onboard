@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "@/lib/api/client";
 import { useApi } from "@/lib/hooks";
 import { useToast } from "@/components/ui/Toast";
@@ -29,6 +29,9 @@ interface Assessment {
   attempts_allowed: number;
   release_results: boolean;
   due_date?: string | null;
+  available_from?: string | null;
+  available_to?: string | null;
+  is_available?: boolean;
   status: string;
   attempts_used: number;
   best_score?: number | null;
@@ -63,6 +66,7 @@ interface QuizState {
   attemptId: number;
   questions: Question[];
   answers: Record<number, string>;
+  startedAt?: string | null;
 }
 
 type Filter = "all" | "pending" | "passed";
@@ -75,6 +79,7 @@ export default function TraineeAssessmentsPage() {
   const [detail, setDetail] = useState<Assessment | null>(null);
   const [opening, setOpening] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
 
   const assessments = useMemo(() => data?.assessments ?? [], [data?.assessments]);
   const summary = data?.summary;
@@ -87,6 +92,30 @@ export default function TraineeAssessmentsPage() {
     if (filter === "passed") return assessments.filter((assessment) => assessment.status === "passed");
     return assessments;
   }, [assessments, filter]);
+
+  // Live countdown for a timed attempt; the API remains authoritative and
+  // closes the attempt once the configured duration elapses.
+  useEffect(() => {
+    if (!quiz) {
+      setRemainingSeconds(null);
+      return;
+    }
+
+    const limit = quiz.assessment.time_limit_minutes;
+    if (!limit) {
+      setRemainingSeconds(null);
+      return;
+    }
+
+    const start = quiz.startedAt ? new Date(quiz.startedAt).getTime() : Date.now();
+    const deadline = start + limit * 60_000;
+    const tick = () => setRemainingSeconds(Math.max(0, Math.floor((deadline - Date.now()) / 1000)));
+
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quiz?.attemptId, quiz?.startedAt, quiz?.assessment.time_limit_minutes]);
 
   async function openAssessment(assessment: Assessment) {
     if (assessment.assessment_type !== "written") {
@@ -115,10 +144,10 @@ export default function TraineeAssessmentsPage() {
         Object.entries(result.responses ?? {}).forEach(([questionId, response]) => {
           answers[Number(questionId)] = response?.answer?.value ?? "";
         });
-        setQuiz({ assessment, attemptId: result.attempt.id, questions: result.questions, answers });
+        setQuiz({ assessment, attemptId: result.attempt.id, questions: result.questions, answers, startedAt: result.attempt.started_at });
       } else {
         const result = await api.post<{ attempt: Attempt; questions: Question[] }>(`/api/v1/my/assessments/${assessment.id}/attempts`);
-        setQuiz({ assessment, attemptId: result.attempt.id, questions: result.questions, answers: {} });
+        setQuiz({ assessment, attemptId: result.attempt.id, questions: result.questions, answers: {}, startedAt: result.attempt.started_at });
       }
     } catch (err) {
       toast.notify(err instanceof ApiError ? err.message : "Unable to open this assessment.", "error");
@@ -207,7 +236,7 @@ export default function TraineeAssessmentsPage() {
           }
         >
           {filtered.length === 0 ? (
-            <EmptyState title="No assessments in this view" description="Try another filter or check back after your next briefing." />
+            <EmptyState icon="quiz" title="No assessments in this view" description="Try another filter or check back after your next briefing." />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[760px] text-left text-sm">
@@ -248,7 +277,16 @@ export default function TraineeAssessmentsPage() {
                             ? `Timed Quiz${assessment.time_limit_minutes ? ` (${assessment.time_limit_minutes}m)` : ""}`
                             : titleCase(assessment.assessment_type)}
                         </td>
-                        <td className="py-3 pr-3 text-xs text-ink-soft">{completedDate ? formatDate(completedDate) : "—"}</td>
+                        <td className="py-3 pr-3 text-xs text-ink-soft">
+                          {completedDate ? formatDate(completedDate) : "—"}
+                          {assessment.is_available === false && (
+                            <span className="mt-0.5 block text-[11px] text-warning">
+                              {assessment.available_from && new Date(assessment.available_from) > new Date()
+                                ? `Opens ${formatDate(assessment.available_from)}`
+                                : "Availability window closed"}
+                            </span>
+                          )}
+                        </td>
                         <td className="py-3 pr-3 text-xs font-medium tabular-nums text-ink-soft">
                           {assessment.best_score !== null && assessment.best_score !== undefined
                             ? `${formatScore(assessment.best_score)}${assessment.total_points ? ` / ${formatScore(assessment.total_points)}` : ""}`
@@ -336,11 +374,11 @@ export default function TraineeAssessmentsPage() {
       <Modal
         open={Boolean(quiz)}
         title={quiz?.assessment.title ?? "Assessment"}
-        description={
-          quiz
-            ? `${quiz.questions.length} questions · ${quiz.assessment.time_limit_minutes ?? "—"} minutes · Passing ${quiz.assessment.passing_score ?? "—"} / ${quiz.assessment.total_points ?? "—"}`
-            : undefined
-        }
+            description={
+              quiz
+                ? `${quiz.questions.length} questions · ${quiz.assessment.time_limit_minutes ?? "—"} minutes${remainingSeconds !== null ? ` · ${formatCountdown(remainingSeconds)} remaining` : ""} · Passing ${quiz.assessment.passing_score ?? "—"} / ${quiz.assessment.total_points ?? "—"}`
+                : undefined
+            }
         onClose={() => setQuiz(null)}
         wide
         footer={
@@ -365,6 +403,7 @@ export default function TraineeAssessmentsPage() {
                         value={option}
                         checked={quiz.answers[question.id] === option}
                         onChange={() => setQuiz((current) => (current ? { ...current, answers: { ...current.answers, [question.id]: option } } : current))}
+                        disabled={remainingSeconds === 0}
                         className="mt-1 accent-brand"
                       />
                       <span>{option}</span>
@@ -384,6 +423,13 @@ function formatScore(value?: number | null): string {
   if (value === null || value === undefined) return "—";
 
   return Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+function formatCountdown(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+
+  return `${minutes}:${String(remainder).padStart(2, "0")}`;
 }
 
 function Metric({ title, value, description, tone }: { title: string; value: string | number; description: string; tone?: "amber" | "brand" }) {

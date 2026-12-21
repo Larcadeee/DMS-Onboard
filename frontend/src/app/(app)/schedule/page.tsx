@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useMemo, useState } from "react";
 import { api, query, type Paginated } from "@/lib/api/client";
 import { useApi, useDebounced } from "@/lib/hooks";
@@ -14,6 +13,7 @@ import {
   Field,
   Icon,
   IconButton,
+  IconLink,
   Input,
   Modal,
   PageHeader,
@@ -21,7 +21,7 @@ import {
   SearchInput,
   Select,
   StatCard,
-  Textarea, buttonClassName } from "@/components/ui/Primitives";
+  Textarea } from "@/components/ui/Primitives";
 import { DataTable } from "@/components/ui/DataTable";
 
 interface SessionRow {
@@ -346,6 +346,7 @@ export default function SchedulePage() {
               { key: "status", label: "Status", render: (row) => <Badge status={row.status}>{titleCase(row.status)}</Badge> },
             ]}
             emptyTitle="No sessions scheduled"
+            emptyIcon="schedule"
             emptyAction={manage ? <Button size="sm" onClick={() => openCreate(selectedDate)}><Icon name="schedule" className="h-4 w-4" />Schedule Session</Button> : undefined}
           />
 
@@ -403,10 +404,9 @@ export default function SchedulePage() {
           viewing && (
             <>
               <Button variant="secondary" onClick={() => setViewing(null)}>Close</Button>
-              <Link href={`/attendance?session=${viewing.id}`} className={buttonClassName("secondary", "md")}>
+              <IconLink href={`/attendance?session=${viewing.id}`} label="View attendance sheet" variant="secondary" size="md">
                 <Icon name="attendance" className="h-4 w-4" />
-                Attendance
-              </Link>
+              </IconLink>
               {manage && (
                 <IconButton
                   label="Edit session"
@@ -418,16 +418,24 @@ export default function SchedulePage() {
                 </IconButton>
               )}
               {manage && viewing.status === "scheduled" && (
-                <Button onClick={() => changeStatus(viewing, "complete")}>
+                <IconButton
+                  label="Mark session completed"
+                  variant="primary"
+                  size="md"
+                  onClick={() => changeStatus(viewing, "complete")}
+                >
                   <Icon name="check" className="h-4 w-4" />
-                  Mark completed
-                </Button>
+                </IconButton>
               )}
               {manage && viewing.status === "scheduled" && (
-                <Button variant="danger" onClick={() => changeStatus(viewing, "cancel")}>
+                <IconButton
+                  label="Cancel session"
+                  variant="danger"
+                  size="md"
+                  onClick={() => changeStatus(viewing, "cancel")}
+                >
                   <Icon name="close" className="h-4 w-4" />
-                  Cancel session
-                </Button>
+                </IconButton>
               )}
             </>
           )

@@ -31,11 +31,11 @@ export const metadata: Metadata = {
   description: "Emergency Telecommunicator onboarding and competency management system for the Butuan City Disaster Risk Reduction and Management Department.",
   icons: {
     icon: [
-      { url: "/favicon.png", type: "image/png", sizes: "256x256" },
       { url: "/favicon.ico", type: "image/x-icon", sizes: "any" },
+      { url: "/favicon.png", type: "image/png", sizes: "256x256" },
     ],
     shortcut: "/favicon.ico",
-    apple: "/favicon.png",
+    apple: "/apple-icon.png",
   },
 };
 

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "./cn";
 import { Button } from "./Button";
+import { Icon, type IconName } from "./Icon";
 
 export function Spinner({ className }: { className?: string }) {
   return (
@@ -56,15 +57,24 @@ export function PageLoading({ label = "Loading page content" }: { label?: string
   );
 }
 
-export function EmptyState({ title, description, action }: { title: string; description?: string; action?: ReactNode }) {
+export function EmptyState({
+  title,
+  description,
+  action,
+  icon = "journal",
+}: {
+  title?: string;
+  description?: string;
+  action?: ReactNode;
+  icon?: IconName;
+}) {
   return (
     <div className="flex flex-col items-center justify-center gap-2 px-4 py-10 text-center">
-      <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-md border border-line bg-canvas text-muted" aria-hidden="true">
-        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.5">
-          <path d="M5 7h14M5 12h14M5 17h8" />
-        </svg>
+      <div className="mb-1 flex h-12 w-12 items-center justify-center rounded-md border border-line bg-canvas text-muted" aria-hidden="true">
+        <Icon name={icon} className="h-6 w-6" />
       </div>
-      <p className="text-sm font-medium text-ink">{title}</p>
+      <p className="text-sm font-medium text-ink">No Previous Data</p>
+      {title && <p className="max-w-md text-xs font-medium leading-5 text-ink-soft">{title}</p>}
       {description && <p className="max-w-md text-xs leading-5 text-muted">{description}</p>}
       {action && <div className="mt-2">{action}</div>}
     </div>

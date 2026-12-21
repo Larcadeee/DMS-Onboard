@@ -393,6 +393,7 @@ export default function MonitorPage() {
             },
           ]}
           emptyTitle="No enrolments found"
+          emptyIcon="flag"
           emptyDescription="Admitted trainees will appear here once they start onboarding."
         />
       </Card>
@@ -460,7 +461,7 @@ export default function MonitorPage() {
             {detailTab === "schedule" && (() => {
               const days = detailModal.detail.schedule?.schedule ?? [];
               if (days.length === 0) {
-                return <EmptyState title="No schedule available" description="This enrolment does not have a generated schedule yet." />;
+                return <EmptyState icon="schedule" title="No schedule available" description="This enrolment does not have a generated schedule yet." />;
               }
               return (
                 <div className="space-y-3">

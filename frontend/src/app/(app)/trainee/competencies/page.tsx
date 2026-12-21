@@ -48,7 +48,7 @@ export default function TraineeCompetenciesPage() {
               <StatCard title="Needs Improvement" value={evaluations.filter((evaluation) => evaluation.status === "needs_improvement").length} tone="warning" />
             </div>
 
-            {evaluations.length === 0 && <Card><EmptyState title="No competency evaluations yet" description="Your trainer will record competency observations during practical sessions." /></Card>}
+            {evaluations.length === 0 && <Card><EmptyState icon="competencies" title="No competency evaluations yet" description="Your trainer will record competency observations during practical sessions." /></Card>}
 
             <div className="space-y-4">
               {evaluations.map((evaluation) => (

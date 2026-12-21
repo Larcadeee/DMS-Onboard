@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Permission;
 use App\Models\Programme;
 use App\Models\Role;
 use App\Models\Trainee;
@@ -260,5 +261,78 @@ class TraineeProgrammeAccessTest extends TestCase
         $this->postJson("/api/v1/programmes/{$inactive->id}/apply")
             ->assertStatus(422)
             ->assertJsonPath('message', 'This programme is not open for applications.');
+    }
+
+    public function test_trainee_can_browse_and_apply_without_the_programs_view_permission_row(): void
+    {
+        // Deployments keep their existing role_permissions rows; browsing must
+        // not silently break when the stored permission set is out of date.
+        $role = Role::where('slug', 'etc_trainee')->firstOrFail();
+        $programsView = Permission::where('slug', 'programs.view')->value('id');
+        $role->permissions()->detach($programsView);
+
+        $traineeUser = $this->createBareTraineeUser('no-permission.trainee@cdrrmd.gov.ph');
+        Sanctum::actingAs($traineeUser);
+
+        $programme = $this->programme();
+
+        $this->getJson('/api/v1/programmes')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $programme->id]);
+
+        $this->getJson("/api/v1/programmes/{$programme->id}")
+            ->assertOk()
+            ->assertJsonPath('programme.id', $programme->id);
+
+        $this->postJson("/api/v1/programmes/{$programme->id}/apply")
+            ->assertCreated()
+            ->assertJsonPath('admission.status', 'pending');
+
+        // No administrative capability leaks through the browsing policy.
+        $this->getJson('/api/v1/users')->assertForbidden();
+        $this->postJson('/api/v1/programmes', [
+            'code' => 'HACK-002',
+            'name' => 'Unauthorised programme',
+            'total_training_days' => 13,
+        ])->assertForbidden();
+    }
+
+    public function test_non_trainee_cannot_apply_to_a_programme(): void
+    {
+        $programme = $this->programme();
+
+        foreach ([$this->supervisor(), $this->admin()] as $staff) {
+            Sanctum::actingAs($staff);
+
+            $this->postJson("/api/v1/programmes/{$programme->id}/apply")->assertForbidden();
+        }
+    }
+
+    public function test_fresh_trainee_portal_endpoints_never_return_forbidden(): void
+    {
+        $traineeUser = $this->createBareTraineeUser('fresh.portal@cdrrmd.gov.ph');
+        Sanctum::actingAs($traineeUser);
+
+        $endpoints = [
+            '/api/v1/user',
+            '/api/v1/programmes',
+            '/api/v1/my/sidebar',
+            '/api/v1/my/dashboard',
+            '/api/v1/my/program',
+            '/api/v1/my/schedule',
+            '/api/v1/my/materials',
+            '/api/v1/my/assessments',
+            '/api/v1/my/evaluation',
+            '/api/v1/my/competencies',
+            '/api/v1/my/attendance',
+            '/api/v1/my/history',
+            '/api/v1/my/daily-journals',
+        ];
+
+        foreach ($endpoints as $endpoint) {
+            // Before admission the portal resources legitimately answer 404,
+            // but a newly created trainee must never be refused with 403.
+            $this->assertNotSame(403, $this->getJson($endpoint)->status(), "{$endpoint} returned 403");
+        }
     }
 }
