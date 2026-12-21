@@ -160,7 +160,7 @@ class WorkflowUpdatesTest extends TestCase
             $response = $this->postJson('/api/v1/materials', [
                 'title' => 'Training Guide',
                 'description' => 'A PDF training guide.',
-                'program_id' => $program->id,
+                'programme_id' => $program->id,
                 'document_type' => 'guide',
                 'status' => 'published',
                 'file' => UploadedFile::fake()->create('guide.pdf', 100, 'application/pdf'),
@@ -170,7 +170,7 @@ class WorkflowUpdatesTest extends TestCase
             $material = TrainingMaterial::find($materialId);
             $this->assertNotNull($material);
             $this->assertNotNull($material->file_path);
-            Storage::disk('local')->assertExists($material->file_path);
+            Storage::disk('public')->assertExists($material->file_path);
             $this->assertSame('application/pdf', $material->mime_type);
             $this->assertSame('guide.pdf', $material->original_filename);
 
@@ -188,7 +188,7 @@ class WorkflowUpdatesTest extends TestCase
 
         $this->postJson('/api/v1/materials', [
             'title' => 'Bad File',
-            'program_id' => $program->id,
+            'programme_id' => $program->id,
             'document_type' => 'guide',
             'status' => 'draft',
             'file' => UploadedFile::fake()->create('malware.exe', 10, 'application/octet-stream'),
@@ -324,6 +324,6 @@ class WorkflowUpdatesTest extends TestCase
 
         $admin->refresh();
         $this->assertNotNull($admin->profile_photo_path);
-        Storage::disk('local')->assertExists($admin->profile_photo_path);
+        Storage::disk('public')->assertExists($admin->profile_photo_path);
     }
 }

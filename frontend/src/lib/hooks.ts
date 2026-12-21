@@ -80,6 +80,7 @@ export function useApi<T>(
   const mounted = useRef(true);
   const requestId = useRef(0);
   const controller = useRef<AbortController | null>(null);
+  // Per-component automatic endpoint tracking (not shared across components)
   const automaticEndpoint = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {

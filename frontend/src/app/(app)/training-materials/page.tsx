@@ -3,7 +3,7 @@
 import { useState } from "react";
 import dynamic from "next/dynamic";
 import { ResourcePage } from "@/components/ui/ResourcePage";
-import { Badge, Icon, IconButton } from "@/components/ui/Primitives";
+import { Badge, Icon, IconButton, Input } from "@/components/ui/Primitives";
 import { useApi } from "@/lib/hooks";
 import { useAuth } from "@/lib/auth";
 import { downloadFile } from "@/lib/api/client";
@@ -43,7 +43,7 @@ export default function MaterialsPage() {
           { name: "title", label: "Material Title", required: true, colSpan: 2 },
           { name: "description", label: "Description", type: "textarea", colSpan: 2 },
           {
-            name: "program_id",
+            name: "programme_id",
             label: "Program",
             type: "select",
             required: true,
@@ -67,7 +67,10 @@ export default function MaterialsPage() {
             type: "select",
             options: ["draft", "published", "archived"].map((value) => ({ value, label: titleCase(value) })),
           },
+          // File upload field
           { name: "file", label: "File", type: "file", required: true, accept: ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.png,.jpg,.jpeg,.webp,.mp4,.txt", hint: "PDF, Office documents, images or video up to 20MB.", colSpan: 2 },
+          // External URL field (for sharing links)
+          { name: "external_url", label: "External URL", type: "text", placeholder: "https://drive.google.com/...", required: false, hint: "Share a document link (Google Drive, OneDrive, etc.)" },
         ]}
         transformForm={(values) => {
           const form = new FormData();
@@ -81,21 +84,25 @@ export default function MaterialsPage() {
         }}
         validateForm={async (values) => {
           const file = values.file;
-          if (!(file instanceof File)) return;
-          if (file.size === 0) return "The selected file is empty.";
-          if (file.size > 20 * 1024 * 1024) return "Files must be 20 MB or smaller.";
+          if (file) {
+            if (!(file instanceof File)) return "Please select a file.";
+            if (file.size === 0) return "The selected file is empty.";
+            if (file.size > 20 * 1024 * 1024) return "Files must be 20 MB or smaller.";
 
-          const isPdf = file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf";
-          if (isPdf) {
-            try {
-              const bytes = new Uint8Array(await file.arrayBuffer());
-              const pdfLib = await import("pdf-lib");
-              const document = await pdfLib.PDFDocument.load(bytes);
-              if (document.getPageCount() < 1) return "The selected PDF has no pages.";
-            } catch {
-              return "The selected file is not a valid PDF.";
+            if (file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf") {
+              try {
+                const bytes = new Uint8Array(await file.arrayBuffer());
+                const pdfLib = await import("pdf-lib");
+                const document = await pdfLib.PDFDocument.load(bytes);
+                if (document.getPageCount() < 1) return "The selected PDF has no pages.";
+              } catch {
+                return "The selected file is not a valid PDF.";
+              }
             }
+          } else if (!values.external_url) {
+            return "Please select a file or enter an external URL.";
           }
+          return undefined;
         }}
         formTitle={{ create: "Upload Training Material", edit: "Edit Training Material" }}
         columns={[
@@ -109,7 +116,7 @@ export default function MaterialsPage() {
         ]}
         rowActions={(row, { edit, remove }) => (
           <>
-            {Boolean(row.file_path) && (
+            {row.source_type === 'file' && row.file_path && (
               <IconButton
                 label="Download material"
                 variant="secondary"
@@ -118,7 +125,7 @@ export default function MaterialsPage() {
                 <Icon name="download" className="h-4 w-4" />
               </IconButton>
             )}
-            {Boolean(row.file_path) && (String(row.mime_type ?? "").toLowerCase().includes("pdf")
+            {row.source_type === 'file' && (String(row.mime_type ?? "").toLowerCase().includes("pdf")
               || String(row.original_filename ?? "").toLowerCase().endsWith(".pdf")
               || String(row.file_path ?? "").toLowerCase().endsWith(".pdf")) && (
               <IconButton
@@ -127,6 +134,15 @@ export default function MaterialsPage() {
                 onClick={() => setViewingPdf({ id: Number(row.id), title: String(row.title ?? "Learning material") })}
               >
                 <Icon name="view" className="h-4 w-4" />
+              </IconButton>
+            )}
+            {row.source_type === 'link' && row.external_url && (
+              <IconButton
+                label="Open link"
+                variant="secondary"
+                onClick={() => window.open(String(row.external_url), "_blank")}
+              >
+                <Icon name="open-in-new" className="h-4 w-4" />
               </IconButton>
             )}
             {can("materials.manage") && (

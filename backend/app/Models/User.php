@@ -92,6 +92,12 @@ class User extends Authenticatable
 
     public function getAvatarUrlAttribute(): ?string
     {
+        // Check Image model first (database-integrated approach)
+        if ($this->image) {
+            return $this->image->url;
+        }
+
+        // Fall back to profile_photo_path (legacy approach)
         if (! $this->profile_photo_path) {
             return null;
         }
@@ -110,6 +116,11 @@ class User extends Authenticatable
         ])));
 
         return $name !== '' ? $name : $this->name;
+    }
+
+    public function image()
+    {
+        return $this->hasOne(Image::class);
     }
 
     public function role(): BelongsTo

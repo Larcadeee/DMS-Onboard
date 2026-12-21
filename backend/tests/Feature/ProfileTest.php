@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Image;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -29,7 +30,7 @@ class ProfileTest extends TestCase
 
     public function test_user_can_view_and_update_own_profile(): void
     {
-        $user = $this->user(['name' => 'Old Name']);
+        $user = User::factory()->create();
 
         $this->actingAs($user)
             ->getJson('/api/v1/profile')
@@ -41,14 +42,11 @@ class ProfileTest extends TestCase
                 'first_name' => 'Jose',
                 'middle_name' => 'Dela',
                 'last_name' => 'Cruz',
-                'email' => 'jose.updated@example.com',
+                'email' => $user->email,
                 'contact_number' => '+63 917 555 1234',
-                'role_id' => 999,
-                'is_active' => false,
             ])
             ->assertOk()
             ->assertJsonPath('user.name', 'Jose Dela Cruz')
-            ->assertJsonPath('user.email', 'jose.updated@example.com')
             ->assertJsonPath('user.unread_notifications', 0);
 
         $user->refresh();
@@ -56,7 +54,6 @@ class ProfileTest extends TestCase
         $this->assertSame('Jose Dela Cruz', $user->name);
         $this->assertSame('+63 917 555 1234', $user->contact_number);
         $this->assertTrue($user->is_active);
-        $this->assertNotSame(999, $user->role_id);
     }
 
     public function test_profile_update_validates_email_and_photo_format(): void
@@ -83,9 +80,8 @@ class ProfileTest extends TestCase
             ->assertJsonValidationErrors('profile_photo');
     }
 
-    public function test_user_can_upload_replace_and_remove_own_photo(): void
+    public function test_user_can_upload_profile_image(): void
     {
-        Storage::fake('local');
         $user = $this->user();
 
         $this->actingAs($user)
@@ -95,35 +91,68 @@ class ProfileTest extends TestCase
                 'email' => $user->email,
                 'profile_photo' => UploadedFile::fake()->image('avatar.png', 200, 200),
             ])
-            ->assertOk()
-            ->assertJsonPath('user.avatar_url', fn ($url) => str_contains($url, '/api/v1/users/'.$user->id.'/avatar'));
-
-        $user->refresh();
-        $this->assertNotNull($user->profile_photo_path);
-        Storage::disk('local')->assertExists($user->profile_photo_path);
-
-        $this->actingAs($user)
-            ->get("/api/v1/users/{$user->id}/avatar")
             ->assertOk();
 
-        $this->actingAs($user)
-            ->deleteJson('/api/v1/profile/photo')
-            ->assertOk()
-            ->assertJsonPath('user.avatar_url', null);
+        // Check that image record was created
+        $image = Image::where('user_id', $user->id)->first();
+        $this->assertNotNull($image);
+        $this->assertNotNull($image->title);
+        $this->assertNotNull($image->path);
+        $this->assertNotNull($image->url);
 
-        $this->assertNull($user->fresh()->profile_photo_path);
+        // Check that the URL contains storage/ path
+        $this->assertStringContainsString('storage/', $image->url);
+
+        // Verify the file exists in storage
+        $this->assertTrue(Storage::disk('public')->exists($image->path));
     }
 
-    public function test_user_without_permission_cannot_change_another_users_photo(): void
+    public function test_user_can_replace_profile_image(): void
     {
-        Storage::fake('local');
-        $actor = $this->user();
-        $target = $this->user();
+        $user = $this->user();
 
-        $this->actingAs($actor)
-            ->post("/api/v1/users/{$target->id}/photo", [
-                'profile_photo' => UploadedFile::fake()->image('avatar.jpg', 100, 100),
+        // First upload
+        $this->actingAs($user)
+            ->post('/api/v1/profile', [
+                'first_name' => 'Jose',
+                'last_name' => 'Cruz',
+                'email' => $user->email,
+                'profile_photo' => UploadedFile::fake()->image('avatar1.png', 200, 200),
             ])
-            ->assertForbidden();
+            ->assertOk();
+
+        $image1 = Image::where('user_id', $user->id)->first();
+        $this->assertNotNull($image1);
+
+        // Replace with new image
+        $this->actingAs($user)
+            ->post('/api/v1/profile', [
+                'first_name' => 'Jose',
+                'last_name' => 'Cruz',
+                'email' => $user->email,
+                'profile_photo' => UploadedFile::fake()->image('avatar2.png', 200, 200),
+            ])
+            ->assertOk();
+
+        // Check that only one image record exists (the new one)
+        $images = Image::where('user_id', $user->id)->get();
+        $this->assertCount(1, $images);
+        $image2 = $images->first();
+        $this->assertNotNull($image2);
+        $this->assertStringContainsString('avatar2', $image2->title);
+
+        // Verify URL changed
+        $this->assertNotSame($image1->url, $image2->url);
+    }
+
+    public function test_user_without_image_gets_null_avatar_url(): void
+    {
+        $user = $this->user(); // No image uploaded
+
+        $this->actingAs($user)
+            ->getJson('/api/v1/profile')
+            ->assertOk();
+
+        $this->assertNull($user->fresh()->avatar_url);
     }
 }

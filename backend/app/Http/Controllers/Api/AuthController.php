@@ -119,7 +119,9 @@ class AuthController extends Controller
 
     protected function presentUser(\App\Models\User $user): array
     {
-        $user->load('role.permissions');
+        $user->load('role.permissions', 'image');
+
+        $image = $user->image;
 
         return [
             'id' => $user->id,
@@ -129,7 +131,7 @@ class AuthController extends Controller
             'last_name' => $user->last_name,
             'email' => $user->email,
             'contact_number' => $user->contact_number,
-            'avatar_url' => $user->avatar_url,
+            'avatar_url' => $image ? $image->url : null,
             'role' => $user->role,
             'permissions' => $user->role?->permissions->pluck('slug')->values() ?? [],
             'trainee_id' => $user->trainee?->id,

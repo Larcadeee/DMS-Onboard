@@ -36,6 +36,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // overwrite the state from a newer login, refresh, or logout.
   const authRequestId = useRef(0);
   const initialProbeStarted = useRef(false);
+  // Track the last user ID that the refresh function saw, to avoid
+  // unnecessary state updates and cascading re-renders.
+  const lastRefreshedUserId = useRef<number | null>(null);
 
   const refresh = useCallback(async (signal?: AbortSignal): Promise<AuthUser | null> => {
     const requestId = ++authRequestId.current;
@@ -51,7 +54,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ) as { user: AuthUser };
 
       if (isCurrent()) {
-        setUser(result.user);
+        // Only update user state if it actually changed, to avoid
+        // cascading re-renders and repeated API requests.
+        const newUserId = result.user?.id ?? null;
+        if (lastRefreshedUserId.current !== newUserId) {
+          setUser(result.user);
+          lastRefreshedUserId.current = newUserId;
+        }
         setLoading(false);
       }
 
@@ -65,6 +74,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (isCurrent()) {
         if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
           setUser(null);
+          lastRefreshedUserId.current = null;
         }
         setLoading(false);
       }
